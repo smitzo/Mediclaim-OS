@@ -12,9 +12,10 @@ Video explanation: https://drive.google.com/file/d/1AT5ryQddgM56CS5ozJYVw5A70nFk
 
 ## Public demo showcase
 
-The Next.js frontend now opens a public demo at `/`. Select the included fictional
-claim PDF and choose **Run demo** to see its matching patient details, discharge
-summary, itemized bill, source pages, and exportable JSON. The demo uses clearly
+The Next.js frontend opens the Mediclaim OS landing page at `/`, and the public
+demo lives at `/demo`. Select the included fictional claim PDF and choose
+**Run demo** to see its matching patient details, discharge summary, itemized
+bill, source pages, and exportable JSON. The demo uses clearly
 labeled prepared results and works without the backend or an account.
 
 The existing authenticated dashboard remains at `/workspace` for real uploads,
@@ -336,8 +337,8 @@ npm run dev -- --port 3001
 
 ### 9. Public demo and optional local demo login
 
-The public showcase at `http://localhost:3000/` needs no login or environment
-flags. Its fictional PDF and prepared results ship with the frontend.
+The landing page at `http://localhost:3000/` and the public demo at
+`http://localhost:3000/demo` need no login or environment flags. Its fictional PDF and prepared results ship with the frontend.
 
 The company dashboard at `http://localhost:3000/workspace` retains the optional
 local backend demo flow below.

@@ -14,7 +14,7 @@ test("runs the matching sample without any backend request or browser error", as
   const apiRequests: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests.push(request.url()); });
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByRole("button", { name: "Run demo", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
   await expect(page.getByText("From PDF to structured data", { exact: true })).toBeVisible();
@@ -30,7 +30,7 @@ test("runs the matching sample without any backend request or browser error", as
 });
 
 test("source references navigate to the matching page and zoom resets", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
   await runSample(page);
   await page.getByRole("button", { name: "View source page 2 for discharge summary" }).click();
   await expect(page.getByLabel("Page", { exact: true })).toHaveValue("2");
@@ -49,7 +49,7 @@ test("source references navigate to the matching page and zoom resets", async ({
 });
 
 test("keyboard tabs and exports preserve the exact displayed result and original PDF", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/demo");
   await runSample(page);
   const summary = page.getByRole("tab", { name: "Summary", exact: true });
   await summary.focus();
@@ -89,7 +89,7 @@ test("reset cancels pending results and permits a fresh run", async ({ page }) =
       finished();
     } else await route.fulfill({ json: fixture });
   });
-  await page.goto("/");
+  await page.goto("/demo");
   await selectSample(page);
   await page.getByRole("button", { name: "Run demo", exact: true }).click();
   await started;
@@ -112,7 +112,7 @@ const failures = [
 for (const failure of failures) {
   test(`recovers from ${failure.name} without displaying success`, async ({ page }) => {
     await page.route(failure.path, (route) => route.fulfill({ status: failure.status, body: failure.body, contentType: "application/json" }));
-    await page.goto("/");
+    await page.goto("/demo");
     await selectSample(page);
     await page.getByRole("button", { name: "Run demo", exact: true }).click();
     await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
@@ -126,7 +126,7 @@ for (const failure of failures) {
 
 test("a failed page preview offers the original PDF and can be retried", async ({ page }) => {
   await page.route("**/demo/page-1.png*", (route) => route.fulfill({ status: 404 }));
-  await page.goto("/");
+  await page.goto("/demo");
   await expect(page.getByText("Page preview unavailable.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open the original PDF" })).toHaveAttribute("href", /#page=1$/);
   await page.unroute("**/demo/page-1.png*");
@@ -136,7 +136,7 @@ test("a failed page preview offers the original PDF and can be retried", async (
 
 test("narrow screens and JSON stay within the page width", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
-  await page.goto("/");
+  await page.goto("/demo");
   const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(await noOverflow()).toBe(true);
   await runSample(page);
@@ -147,7 +147,7 @@ test("narrow screens and JSON stay within the page width", async ({ page }) => {
 
 test("company access remains separate from the public demo", async ({ page }) => {
   await page.route("**/api/**", (route) => route.fulfill({ status: 401, json: { detail: "Not authenticated" } }));
-  await page.goto("/");
+  await page.goto("/demo");
   await page.getByRole("link", { name: "Company workspace", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace$/);
   await expect(page.getByRole("heading", { name: "Company access", exact: true })).toBeVisible();

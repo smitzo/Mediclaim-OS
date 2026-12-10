@@ -332,7 +332,7 @@ export default function CompanyDashboard() {
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-7 px-5 py-8 lg:px-8">
         <header className="border-b border-zinc-200 pb-6">
           <div className="max-w-3xl">
-            <Link href="/" className="text-sm font-medium text-blue-700 hover:underline">ClaimOps · Public demo</Link>
+            <Link href="/demo" className="text-sm font-medium text-blue-700 hover:underline">Mediclaim OS · Public demo</Link>
             <h1 className="mt-1 text-3xl font-semibold tracking-normal text-zinc-950">Document Processor</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-600">
               Upload claim PDFs in batches, let the distributed worker process them, and inspect structured extraction results as jobs finish.
@@ -679,7 +679,7 @@ function AuthScreen({
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-sm font-medium text-blue-700">ClaimOps</p>
+            <p className="text-sm font-medium text-blue-700">Mediclaim OS</p>
             <h1 className="text-xl font-semibold tracking-normal">Company access</h1>
           </div>
         </div>
@@ -754,7 +754,7 @@ function AuthScreen({
         </form>
 
         <p className="mt-5 text-center text-sm text-zinc-600">
-          Exploring ClaimOps? <Link href="/" className="font-medium text-blue-700 underline underline-offset-4">Try the public demo</Link>
+          Exploring Mediclaim OS? <Link href="/demo" className="font-medium text-blue-700 underline underline-offset-4">Try the public demo</Link>
         </p>
         {process.env.NEXT_PUBLIC_DEMO_ENABLED === "true" ? <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
           Local demo: use username <span className="font-semibold">demo</span> and password <span className="font-semibold">demo</span> when demo access is enabled on the server.

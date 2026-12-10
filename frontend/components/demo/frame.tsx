@@ -11,7 +11,7 @@ export function DemoFrame({ children, onReset }: { children: ReactNode; onReset:
         <div className="mx-auto flex max-w-[1504px] flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
           <Link href="/" className="inline-flex items-center gap-2.5 font-semibold tracking-tight">
             <FileText aria-hidden="true" className="h-7 w-7 text-blue-600" />
-            <span className="text-lg">ClaimOps</span>
+            <span className="text-lg">Mediclaim OS</span>
           </Link>
           <nav aria-label="Workspace" className="flex flex-wrap items-center gap-3 text-xs sm:gap-5 sm:text-sm">
             <span className="rounded-md bg-blue-50 px-2.5 py-1.5 font-medium text-blue-700">Demo workspace</span>
@@ -38,7 +38,7 @@ export function DemoFrame({ children, onReset }: { children: ReactNode; onReset:
         {children}
       </main>
       <footer className="mx-auto flex max-w-[1504px] flex-wrap justify-between gap-2 px-5 pb-6 text-xs leading-5 text-zinc-500 sm:px-8">
-        <p>ClaimOps · Document processing, made readable.</p>
+        <p>Mediclaim OS · Document processing, made readable.</p>
         <p>Demo preview · Fictional claim · Prepared sample results</p>
       </footer>
     </div>
