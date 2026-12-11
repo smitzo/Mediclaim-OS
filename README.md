@@ -369,6 +369,21 @@ npm run typecheck
 
 `scripts/evaluate_sample_dataset.py` checks the committed sample PDF fixtures and does not call external LLM services.
 
+Realistic specimen claims (three fictional Indian claims with multi-page bills,
+lakh-grouped amounts, a scanned page, shuffled pages and a lab report) are
+generated, not committed, and scored against their ground truth:
+
+```bash
+python scripts/create_realistic_claims.py artifacts/realistic
+python scripts/evaluate_realistic.py artifacts/realistic
+```
+
+The evaluation fails on any silent wrong answer: a field that differs from ground
+truth in a result reported as `success`. Without a provider key it runs on text
+rules (every result needs review). With `OPENAI_API_KEY` set it calls the model
+for three claims (about 20 calls); add `--min-field-accuracy 0.9` to enforce
+accuracy. The generated PDFs can also be uploaded in the `/workspace` dashboard.
+
 ## Docker Compose Setup
 
 You can run the API, worker, Redis, and shared data volume together:

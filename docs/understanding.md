@@ -825,6 +825,19 @@ Track metrics:
 - LLM cost per claim
 - partial failure rate
 
+A first step exists: `scripts/create_realistic_claims.py` generates three
+fictional specimen claims with ground truth (64 labelled fields, 25 pages), and
+`scripts/evaluate_realistic.py` scores them and fails on any silent wrong answer.
+Measured on 2026-12-11:
+
+| Pipeline | Text rules only | gpt-4o-mini |
+|---|---|---|
+| Regex short-circuit, truncated pages, merged bills | 50% fields | 70% fields; a 3,138.50 total reported as success for a 2,43,200.25 bill |
+| Model-first, per-document billing, review status | 56% fields, all results need review | 100% fields, 24/25 pages; only the claim with a scanned receipt needs review |
+
+Three synthetic claims are a regression signal, not an accuracy estimate; the
+private dataset above is still required before release.
+
 ### 20.7 Observability
 
 Add structured logging and metrics.

@@ -7,7 +7,6 @@ Uses PyMuPDF (fitz).
 
 from __future__ import annotations
 import base64
-import io
 import logging
 import fitz  # PyMuPDF
 from app.core.config import settings
@@ -25,27 +24,6 @@ def get_page_count(pdf_bytes: bytes) -> int:
             if page.rect.width * page.rect.height * (120 / 72)**2 > settings.max_render_pixels:
                 raise ValueError("PDF page dimensions exceed rendering limits.")
         return doc.page_count
-
-
-def render_pages_to_base64(pdf_bytes: bytes, dpi: int = 120) -> dict[int, str]:
-    """
-    Render every page of a PDF to a base64-encoded PNG string.
-
-    Parameters
-    ----------
-    pdf_bytes : bytes  — raw PDF content
-    dpi       : int    — rendering resolution (higher = better quality, larger size)
-
-    Returns
-    -------
-    dict mapping 0-indexed page number → base64 PNG string
-    """
-    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
-        return render_selected_pages_to_base64(
-            pdf_bytes=pdf_bytes,
-            pages=range(doc.page_count),
-            dpi=dpi,
-        )
 
 
 def render_selected_pages_to_base64(

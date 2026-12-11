@@ -23,6 +23,10 @@ jobs:
       - run: pytest -q
       - run: python scripts/evaluate_quality.py
       - run: python scripts/check_showcase.py
+      - name: Realistic specimen claims (no silent wrong answers)
+        run: |
+          python scripts/create_realistic_claims.py artifacts/realistic
+          python scripts/evaluate_realistic.py artifacts/realistic
       - run: alembic upgrade head
         env:
           DATABASE_URL: postgresql+psycopg://claims:synthetic-ci-password@localhost:5432/claims_test

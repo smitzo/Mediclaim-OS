@@ -7,11 +7,10 @@ import uuid
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import select, insert, update, func, or_
 from app.core.config import settings
-from app.core.schemas import ClaimJob, ClaimResponse, ClaimReview, ClaimReviewUpdate, JobStatus
+from app.core.schemas import ClaimJob, ClaimResponse, ClaimReview
 from app.db.database import Database
 from app.services.documents import document_store, object_key
 from app.db.schema_v1 import jobs, results, reviews, tenants, outbox, idempotency, audits
@@ -130,13 +129,6 @@ class ClaimStorage:
         with self.db.engine.connect() as connection:
             return [ClaimJob(**row[0]) for row in connection.execute(statement.order_by(jobs.c.created_at.desc()).offset(offset).limit(limit))]
 
-    def update_job(self, job_id, status: JobStatus, error=None):
-        with self.db.transaction() as connection:
-            row = self._job(connection, job_id, lock=True)
-            job = ClaimJob(**row["data"]).model_copy(update={"status": status, "error": error, "updated_at": utc_now()})
-            connection.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.version == row["version"]).values(status=status, data=job.model_dump(), version=row["version"]+1))
-            return job
-
     def retry_job(self, job_id, tenant_id=None):
         with self.db.transaction() as connection:
             row = self._job(connection, job_id, tenant_id, lock=True)
@@ -220,7 +212,3 @@ class ClaimStorage:
 
 
 storage = ClaimStorage(settings.data_dir)
-
-
-def response_to_jsonable(response: ClaimResponse) -> dict[str, Any]:
-    return response.model_dump(mode="json")
