@@ -15,3 +15,5 @@ def test_postgres_repository_roundtrip(tmp_path, pdf_bytes):
     job = store.create_job("synthetic-postgres", "fixture.pdf", pdf_bytes, 1, tenant)
     assert store.get_job(job.job_id, tenant).claim_id == "synthetic-postgres"
     assert store.read_pdf(job.job_id) == pdf_bytes
+    assert [item.job_id for item in store.list_jobs(tenant_id=tenant, review_required=False)] == [job.job_id]
+    assert store.list_jobs(tenant_id=tenant, review_required=True) == []

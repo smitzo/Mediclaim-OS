@@ -78,13 +78,13 @@ async def health():
 
 
 @app.get("/metrics", tags=["Health"])
-async def metrics(authorization: str | None = Header(default=None)):
+def metrics(authorization: str | None = Header(default=None)):
     if settings.app_env == "production" and (not settings.metrics_token or not hmac.compare_digest(authorization or "", "Bearer "+settings.metrics_token)):
         raise HTTPException(status_code=401, detail="Monitoring authentication required.")
     return metrics_snapshot()
 
 
 @app.get("/health/ready", tags=["Health"])
-async def ready():
+def ready():
     checks = readiness()
     return JSONResponse(status_code=200 if all(value == "ok" for value in checks.values()) else 503, content={"status": "ready" if all(value == "ok" for value in checks.values()) else "unavailable", "checks": checks})

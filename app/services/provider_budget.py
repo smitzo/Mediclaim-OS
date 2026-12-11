@@ -39,8 +39,10 @@ _current: ContextVar[ProviderBudget | None] = ContextVar("provider_budget", defa
 
 
 @contextmanager
-def budget_scope():
-    budget = ProviderBudget()
+def budget_scope(pages=0):
+    """Budget for one claim: the configured base plus one call and one bill-page reservation per page."""
+    budget = ProviderBudget(settings.provider_max_calls+pages*settings.provider_calls_per_page,
+                            settings.provider_max_output_tokens+pages*settings.provider_output_tokens_per_page)
     token = _current.set(budget)
     try: yield budget
     finally: _current.reset(token)

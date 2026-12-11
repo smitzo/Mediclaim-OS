@@ -37,6 +37,18 @@ class ClaimStorage:
             raise HTTPException(status_code=404, detail="Claim job not found.")
         return row
 
+    @staticmethod
+    def _tenant_usage(connection, tenant_id):
+        """Active jobs, stored bytes and submissions in the last 24h, aggregated in the database.
+        created_at is a UTC ISO-8601 string, so string order is time order."""
+        since = datetime.fromtimestamp(time.time()-86400, timezone.utc).isoformat()
+        row = connection.execute(select(
+            func.count().filter(jobs.c.status.in_(("queued", "processing"))),
+            func.coalesce(func.sum(jobs.c.data["file_size_bytes"].as_integer()), 0),
+            func.count().filter(jobs.c.created_at > since),
+        ).where(jobs.c.tenant_id == tenant_id, jobs.c.deleted.is_(False))).one()
+        return int(row[0]), int(row[1]), int(row[2])
+
     def create_job(self, claim_id, filename, pdf_bytes, page_count, tenant_id="default", idempotency_key=None, enqueue=True) -> ClaimJob:
         if idempotency_key and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key):
             raise HTTPException(status_code=400, detail="Invalid idempotency key.")
@@ -61,12 +73,12 @@ class ClaimStorage:
                         return ClaimJob(**existing["data"])
                 if not tenant:
                     connection.execute(insert(tenants).values(id=tenant_id, name=tenant_id))
-                rows = connection.execute(select(jobs.c.status, jobs.c.created_at, jobs.c.data).where(jobs.c.tenant_id == tenant_id, jobs.c.deleted.is_(False))).all()
-                if sum(row.status in {"queued", "processing"} for row in rows) >= settings.max_tenant_active_jobs:
+                active, stored, today = self._tenant_usage(connection, tenant_id)
+                if active >= settings.max_tenant_active_jobs:
                     raise HTTPException(status_code=429, detail="Tenant active-job quota exceeded.")
-                if sum(row.data["file_size_bytes"] for row in rows)+len(pdf_bytes) > settings.max_tenant_storage_bytes:
+                if stored+len(pdf_bytes) > settings.max_tenant_storage_bytes:
                     raise HTTPException(status_code=413, detail="Tenant document-storage quota exceeded.")
-                if sum(datetime.fromisoformat(row.created_at).timestamp() > time.time()-86400 for row in rows) >= settings.max_tenant_jobs_per_day:
+                if today >= settings.max_tenant_jobs_per_day:
                     raise HTTPException(status_code=429, detail="Tenant daily submission quota exceeded.")
                 connection.execute(insert(jobs).values(id=job_id, tenant_id=tenant_id, claim_id=claim_id, status=job.status,
                     created_at=now, version=1, deleted=False, object_key=key, checksum=hashlib.sha256(pdf_bytes).hexdigest(), data=job.model_dump()))
@@ -79,20 +91,26 @@ class ClaimStorage:
             raise
         return job
 
-    def dispatch_outbox(self, publish, job_id=None, limit=100):
-        sent = 0
+    def dispatch_outbox(self, publish, job_id=None, limit=100, claim_seconds=30):
+        """Claim due rows with a short lease, publish with no transaction open, then mark each row.
+        A crash after publishing republishes later; acquire() ignores jobs that are no longer queued."""
         with self.db.transaction() as connection:
             query = select(outbox).join(jobs, jobs.c.id == outbox.c.job_id).where(outbox.c.published.is_(False), outbox.c.available_at <= time.time(), jobs.c.deleted.is_(False))
             if job_id: query = query.where(outbox.c.job_id == job_id)
             rows = connection.execute(query.order_by(outbox.c.available_at).limit(limit).with_for_update(skip_locked=True, of=outbox)).mappings().all()
-            for row in rows:
-                try:
-                    publish(row["job_id"])
-                except Exception:
-                    connection.execute(update(outbox).where(outbox.c.id == row["id"]).values(attempts=row["attempts"]+1, available_at=time.time()+min(60, 2**min(row["attempts"], 6))))
-                else:
-                    connection.execute(update(outbox).where(outbox.c.id == row["id"]).values(published=True))
-                    sent += 1
+            if rows:
+                connection.execute(update(outbox).where(outbox.c.id.in_([row["id"] for row in rows])).values(available_at=time.time()+claim_seconds))
+        sent = 0
+        for row in rows:
+            try:
+                publish(row["job_id"])
+            except Exception:
+                values = {"attempts": row["attempts"]+1, "available_at": time.time()+min(60, 2**min(row["attempts"], 6))}
+            else:
+                values = {"published": True}
+                sent += 1
+            with self.db.transaction() as connection:
+                connection.execute(update(outbox).where(outbox.c.id == row["id"]).values(**values))
         return sent
 
     def get_job(self, job_id: str, tenant_id: str | None = None) -> ClaimJob:

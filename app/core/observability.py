@@ -5,6 +5,8 @@ import uuid
 from datetime import datetime
 from contextvars import ContextVar
 from sqlalchemy import select, insert, update, func
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 from app.db.operations import http_metrics
 from app.db.schema_v1 import jobs, attempts, outbox
 from app.services.storage import storage
@@ -24,19 +26,25 @@ async def request_metrics_middleware(request, call_next):
         return response
     finally:
         route = request.scope.get("route")
-        template = getattr(route, "path", "unmatched")
-        key = f"{request.method} {template} {status}"
+        key = f"{request.method} {getattr(route, 'path', 'unmatched')} {status}"
         try:
-            with storage.db.transaction() as connection:
-                old = connection.execute(select(http_metrics).where(http_metrics.c.key == key).with_for_update()).mappings().first()
-                elapsed = (time.perf_counter()-started)*1000
-                if old:
-                    connection.execute(update(http_metrics).where(http_metrics.c.key == key).values(count=old["count"]+1, latency_ms=old["latency_ms"]+elapsed))
-                else:
-                    connection.execute(insert(http_metrics).values(key=key, count=1, latency_ms=elapsed))
+            await run_in_threadpool(record_request, key, (time.perf_counter()-started)*1000)
         except Exception:
             logging.getLogger(__name__).warning("Metrics persistence unavailable")
         request_id.reset(token)
+
+
+def record_request(key, elapsed_ms):
+    """Atomic increment; the row is inserted on first use (a lost insert race retries the update)."""
+    increment = update(http_metrics).where(http_metrics.c.key == key).values(count=http_metrics.c.count+1, latency_ms=http_metrics.c.latency_ms+elapsed_ms)
+    with storage.db.transaction() as connection:
+        if connection.execute(increment).rowcount:
+            return
+        try:
+            with connection.begin_nested():
+                connection.execute(insert(http_metrics).values(key=key, count=1, latency_ms=elapsed_ms))
+        except IntegrityError:
+            connection.execute(increment)
 
 
 def metrics_snapshot():

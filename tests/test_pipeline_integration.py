@@ -76,8 +76,10 @@ def test_configured_model_is_used_even_when_text_rules_look_complete(monkeypatch
         monkeypatch.setattr(module+".provider_configured", lambda: True)
     monkeypatch.setattr("app.agents.common.call_llm_json_text_only", model)
     monkeypatch.setattr("app.agents.segregator.call_llm_json_text_only", model)
+    monkeypatch.setattr("app.agents.segregator.call_llm_json", lambda system_prompt, messages, max_tokens=0: model(system_prompt, "", max_tokens))
     result = process_claim_pdf("Synthetic model claim", synthetic_pdf(0))
     assert len(calls) == 3
+    assert result.status != "partial" and not result.errors
     assert result.extracted_data["itemized_bill"]["line_items"] == [
         {"date": None, "description": "Consultation", "quantity": None, "unit_price": None, "amount": "0.30"}]
     assert {result.field_evidence[path].method for path in ("identity.patient_name", "itemized_bill.total_amount")} == {"model"}

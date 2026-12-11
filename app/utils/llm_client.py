@@ -9,11 +9,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
-from typing import Any, Union
+import time
+from typing import Any, Callable, Union
 
 import httpx
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 import base64
 
@@ -36,6 +39,23 @@ else:
 
 class ProviderTransientError(TimeoutError):
     """Temporary provider failure; safe to retry within the processing policy."""
+
+    def __init__(self, message: str = "Provider is temporarily unavailable.", retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _with_retries(call: Callable[[], Any]) -> Any:
+    """Retry rate limits and provider outages a few times inside one call before failing the attempt."""
+    for attempt in range(settings.provider_retry_attempts+1):
+        try:
+            return call()
+        except ProviderTransientError as exc:
+            if attempt == settings.provider_retry_attempts:
+                raise
+            delay = exc.retry_after if exc.retry_after is not None else settings.retry_base_seconds*2**attempt
+            logger.warning("[LLM] Provider busy; retrying (%d/%d)", attempt+1, settings.provider_retry_attempts)
+            time.sleep(min(30.0, delay)*random.uniform(0.8, 1.2))
 
 
 class ProviderNotConfigured(ValueError):
@@ -83,8 +103,8 @@ def call_llm_json(
     reserve(max_tokens)
     system_prompt += UNTRUSTED_DATA_RULES
     if provider == "gemini":
-        return _call_gemini_json(system_prompt, messages, model or settings.gemini_model, max_tokens)
-    return _call_openai_json(system_prompt, messages, model or settings.openai_model, max_tokens)
+        return _with_retries(lambda: _call_gemini_json(system_prompt, messages, model or settings.gemini_model, max_tokens))
+    return _with_retries(lambda: _call_openai_json(system_prompt, messages, model or settings.openai_model, max_tokens))
 
 
 def call_llm_json_text_only(
@@ -98,8 +118,8 @@ def call_llm_json_text_only(
     reserve(max_tokens)
     system_prompt += UNTRUSTED_DATA_RULES
     if provider == "gemini":
-        return _call_gemini_text_json(system_prompt, user_prompt, model or settings.gemini_model, max_tokens)
-    return _call_openai_json(system_prompt, [user_prompt], model or settings.openai_model, max_tokens)
+        return _with_retries(lambda: _call_gemini_json(system_prompt, [user_prompt], model or settings.gemini_model, max_tokens))
+    return _with_retries(lambda: _call_openai_json(system_prompt, [user_prompt], model or settings.openai_model, max_tokens))
 
 
 def _call_openai_json(system_prompt: str, messages: list[Any], model: str, max_tokens: int) -> Any:
@@ -133,10 +153,10 @@ def _call_openai_json(system_prompt: str, messages: list[Any], model: str, max_t
         raw_text = choice["message"]["content"]
         return _extract_json(raw_text)
     except (httpx.TimeoutException, httpx.NetworkError):
-        raise ProviderTransientError("Provider is temporarily unavailable.") from None
+        raise ProviderTransientError() from None
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 429 or exc.response.status_code >= 500:
-            raise ProviderTransientError("Provider is temporarily unavailable.") from None
+            raise ProviderTransientError(retry_after=_retry_after(exc.response)) from None
         raise ValueError("Provider rejected the extraction request.") from None
     except Exception as exc:
         logger.error("[LLM] OpenAI API call failed")
@@ -167,15 +187,25 @@ def _call_gemini_json(system_prompt: str, messages: list[Any], model: str, max_t
         elif isinstance(message, dict) and message.get("inline_data"):
             inline = message["inline_data"]
             parts.append(types.Part.from_bytes(data=base64.b64decode(inline["data"], validate=True), mime_type=inline.get("mime_type", "image/png")))
-    with genai.Client(api_key=google_api_key, http_options=types.HttpOptions(timeout=90000)) as client:
-        response = client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)], config=types.GenerateContentConfig(system_instruction=system_prompt, temperature=0.1, max_output_tokens=max_tokens, response_mime_type="application/json"))
+    try:
+        with genai.Client(api_key=google_api_key, http_options=types.HttpOptions(timeout=90000)) as client:
+            response = client.models.generate_content(model=model, contents=[types.Content(role="user", parts=parts)], config=types.GenerateContentConfig(system_instruction=system_prompt, temperature=0.1, max_output_tokens=max_tokens, response_mime_type="application/json"))
+    except genai_errors.APIError as exc:
+        if exc.code == 429 or (exc.code or 0) >= 500:
+            raise ProviderTransientError() from None
+        raise ValueError("Provider rejected the extraction request.") from None
+    except (httpx.TimeoutException, httpx.NetworkError):
+        raise ProviderTransientError() from None
     usage = getattr(response, "usage_metadata", None)
     if usage: record_usage(getattr(usage, "prompt_token_count", 0), getattr(usage, "candidates_token_count", 0))
     return _extract_json(response.text or "")
 
 
-def _call_gemini_text_json(system_prompt: str, user_prompt: str, model: str, max_tokens: int) -> Any:
-    return _call_gemini_json(system_prompt, [user_prompt], model, max_tokens)
+def _retry_after(response: httpx.Response) -> float | None:
+    try:
+        return max(0.0, float(response.headers.get("retry-after", "")))
+    except ValueError:
+        return None
 
 
 def _extract_json(text: str) -> Any:

@@ -18,3 +18,15 @@ def test_batch_count_is_bounded(client, pdf_bytes, monkeypatch):
     login(client)
     monkeypatch.setattr(settings, "max_batch_files", 1)
     assert client.post("/api/claims/batch", files=[("files", ("a.pdf", pdf_bytes)), ("files", ("b.pdf", pdf_bytes))]).status_code == 413
+
+
+def test_storage_and_daily_quotas_are_aggregated_per_tenant(client, pdf_bytes, monkeypatch):
+    login(client)
+    args = {"data": {"claim_id": "bounded"}, "files": {"file": ("fixture.pdf", pdf_bytes)}}
+    monkeypatch.setattr(settings, "max_tenant_storage_bytes", len(pdf_bytes)*2)
+    assert client.post("/api/claims", **args).status_code == 202
+    assert client.post("/api/claims", **args).status_code == 202
+    assert client.post("/api/claims", **args).status_code == 413
+    monkeypatch.setattr(settings, "max_tenant_storage_bytes", 10**9)
+    monkeypatch.setattr(settings, "max_tenant_jobs_per_day", 2)
+    assert client.post("/api/claims", **args).status_code == 429

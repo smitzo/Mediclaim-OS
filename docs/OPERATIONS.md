@@ -116,12 +116,18 @@ stopped if the old application cannot represent the new schema.
 
 ## Broker outage, duplicate delivery and worker loss
 
-Accepted jobs and enqueue intents commit together. Outbox publishing retries
-broker errors. A crash after publish may duplicate a message; a worker can acquire
+Accepted jobs and enqueue intents commit together. The dispatcher claims due
+intents with a 30-second lease, commits, publishes with no transaction open, then
+marks each intent, so a slow broker never holds database locks. Broker errors back
+off per intent. A crash after publish may duplicate a message; a worker can acquire
 only a queued job. A lease heartbeat preserves active ownership. Completion checks
 that ownership and atomically commits a versioned result with terminal state.
 The dispatcher requeues expired leases, with bounded attempts, jitter and a
 deadline. A stale worker cannot commit. Provider billing is not exactly once.
+Provider 429/5xx responses are retried inside the call (`PROVIDER_RETRY_ATTEMPTS`,
+honouring `Retry-After`, at most 30 s per wait) before the attempt fails and the
+job-level retry applies. The per-claim provider budget is the configured base plus
+one call and 2,048 output tokens per page.
 
 In staging, interrupt Redis and submit a synthetic claim; record the accepted job
 and unsent intent. Restart Redis and verify completion. Terminate a worker during
@@ -134,7 +140,7 @@ paths separately. Never repair stuck work by editing database statuses directly.
 `/health/live` reports process liveness; `/health/ready` checks database, broker and
 document dependency access and returns 503 when unavailable. Readiness does not
 prove worker availability or customer acceptance. `/metrics` reports shared route
-counters, total latency, aggregate job states, queue age and expired leases.
+counters (atomic per-route increments, written off the event loop), total latency, aggregate job states, queue age and expired leases.
 Production metrics require `Authorization: Bearer <METRICS_TOKEN>` on an internal
 monitoring network. Never put tokens in URLs or log document content.
 

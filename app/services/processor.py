@@ -8,6 +8,7 @@ from typing import Any
 from app.core.graph import claim_graph
 from app.services.provider_budget import budget_scope
 from app.core.schemas import ClaimResponse, ClaimState
+from app.utils.pdf_utils import get_page_count
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 def process_claim_pdf(claim_id: str, pdf_bytes: bytes) -> ClaimResponse:
     """Run the LangGraph pipeline and return a stable API response."""
     initial_state = ClaimState(claim_id=claim_id, pdf_bytes=pdf_bytes)
-    with budget_scope() as budget:
+    with budget_scope(pages=get_page_count(pdf_bytes)) as budget:
         final_state = claim_graph.invoke(initial_state)
     state_dict = _state_to_dict(final_state)
 

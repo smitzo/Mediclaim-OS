@@ -12,7 +12,8 @@ from app.core.schemas import (
     SegregatorOutput,
     DOCUMENT_TYPES,
 )
-from app.utils.llm_client import ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only, provider_configured
+from app.services.provider_budget import ProviderBudgetExceeded
+from app.utils.llm_client import ProviderNotConfigured, ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only, provider_configured
 from app.utils.pdf_utils import extract_page_texts, get_page_count, render_selected_pages_to_base64
 
 logger = logging.getLogger(__name__)
@@ -203,7 +204,8 @@ def _classify_chunk(
             chunk_result = call_llm_json(SEGREGATOR_SYSTEM, messages, max_tokens=1536)
             return _normalize_chunk_result(chunk, chunk_result)
         except Exception as exc:
-            if isinstance(exc, ProviderTransientError): raise
+            # Only malformed output is worth asking again; outages, missing keys and spent budgets are not.
+            if isinstance(exc, (ProviderTransientError, ProviderNotConfigured, ProviderBudgetExceeded)): raise
             last_error = exc
             logger.warning(
                 "[Segregator] Chunk attempt %d/%d failed for pages %s",

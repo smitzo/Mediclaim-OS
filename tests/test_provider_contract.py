@@ -56,3 +56,34 @@ def test_single_keyword_page_is_left_for_the_model():
     text = "Patient visited the clinic and received an invoice for services rendered on the stated date."
     assert _heuristic_classify_page(0, text, min_score=2) is None
     assert _heuristic_classify_page(0, text)["confidence"] == "low"
+
+
+def test_rate_limits_are_retried_with_retry_after(monkeypatch):
+    monkeypatch.setattr(llm_client, "openai_api_key", "synthetic-test-key")
+    monkeypatch.setattr(llm_client, "provider", "openai")
+    sleeps, replies = [], [
+        httpx.Response(429, headers={"retry-after": "3"}, request=httpx.Request("POST", "https://x")),
+        httpx.Response(200, request=httpx.Request("POST", "https://x"), json={"choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}], "usage": {}}),
+    ]
+    monkeypatch.setattr(llm_client.httpx, "post", lambda url, **kwargs: replies.pop(0))
+    monkeypatch.setattr(llm_client.time, "sleep", sleeps.append)
+    with budget_scope() as budget:
+        assert llm_client.call_llm_json_text_only("JSON", "synthetic") == {"ok": True}
+        assert budget.snapshot()["calls"] == 1, "a retry is the same logical call"
+    assert len(sleeps) == 1 and 2.4 <= sleeps[0] <= 3.6
+
+
+def test_persistent_rate_limits_still_fail_the_attempt(monkeypatch):
+    monkeypatch.setattr(llm_client, "openai_api_key", "synthetic-test-key")
+    monkeypatch.setattr(llm_client, "provider", "openai")
+    monkeypatch.setattr(llm_client.httpx, "post", lambda url, **kwargs: httpx.Response(503, request=httpx.Request("POST", url)))
+    monkeypatch.setattr(llm_client.time, "sleep", lambda _: None)
+    with pytest.raises(llm_client.ProviderTransientError):
+        llm_client.call_llm_json_text_only("JSON", "synthetic")
+
+
+def test_budget_grows_with_page_count():
+    with budget_scope(pages=10) as budget:
+        snapshot = budget.max_calls, budget.max_output_tokens
+    with budget_scope() as base:
+        assert snapshot == (base.max_calls+10, base.max_output_tokens+20480)

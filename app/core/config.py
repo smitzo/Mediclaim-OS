@@ -61,7 +61,12 @@ class Settings(BaseSettings):
     processing_deadline_seconds: int = 3600
     retry_base_seconds: int = 2
     provider_max_calls: int = 12
+    # In-call retries for provider 429/5xx before the attempt fails (and is retried as a whole)
+    provider_retry_attempts: int = 2
     provider_max_output_tokens: int = 16000
+    # The base budget grows with page count, since billing pages are extracted one call each
+    provider_calls_per_page: int = 1
+    provider_output_tokens_per_page: int = 2048
     task_time_limit_seconds: int = 60 * 60
 
     @model_validator(mode="after")

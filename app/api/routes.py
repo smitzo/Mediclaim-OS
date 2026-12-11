@@ -6,6 +6,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.schemas import (
@@ -67,19 +68,19 @@ async def csrf(request: Request, response: Response):
 
 
 @router.post("/auth/register-company", response_model=AuthSession, tags=["Auth"])
-async def register_company(payload: AuthRegisterRequest, request: Request, response: Response) -> AuthSession:
+def register_company(payload: AuthRegisterRequest, request: Request, response: Response) -> AuthSession:
     auth_store.limit_auth(request.client.host if request.client else "unknown", payload.username)
     return _session_response(request, response, auth_store.register(payload.company_name, payload.username, payload.password))
 
 
 @router.post("/auth/sign-in", response_model=AuthSession, tags=["Auth"])
-async def sign_in(payload: AuthSigninRequest, request: Request, response: Response) -> AuthSession:
+def sign_in(payload: AuthSigninRequest, request: Request, response: Response) -> AuthSession:
     auth_store.limit_auth(request.client.host if request.client else "unknown", payload.username)
     return _session_response(request, response, auth_store.signin(payload.username, payload.password))
 
 
 @router.post("/auth/sign-out", tags=["Auth"])
-async def sign_out(request: Request, response: Response) -> dict[str, str]:
+def sign_out(request: Request, response: Response) -> dict[str, str]:
     token = request.cookies.get(SESSION_COOKIE)
     if token and not auth_store.verify_csrf(token, request.headers.get("X-CSRF-Token", "")):
         raise HTTPException(status_code=403, detail="Invalid session CSRF token.")
@@ -89,7 +90,7 @@ async def sign_out(request: Request, response: Response) -> dict[str, str]:
     return {"status": "signed_out"}
 
 
-async def _current_session(
+def _current_session(
     request: Request,
     tenant_id: str | None = Header(default=None, alias="X-Tenant-ID"),
 ) -> AuthSession:
@@ -104,7 +105,7 @@ async def _current_session(
 
 
 def require_role(*allowed: str):
-    async def authorized(session: AuthSession = Depends(_current_session)) -> AuthSession:
+    def authorized(session: AuthSession = Depends(_current_session)) -> AuthSession:
         if session.role not in allowed:
             raise HTTPException(status_code=403, detail="Your role does not permit this operation.")
         return session
@@ -116,12 +117,12 @@ _review_session = require_role("reviewer", "administrator")
 
 
 @router.post("/auth/users", tags=["Auth"])
-async def create_member(payload: AuthMemberRequest, session: AuthSession = Depends(require_role("administrator"))):
+def create_member(payload: AuthMemberRequest, session: AuthSession = Depends(require_role("administrator"))):
     return auth_store.add_member(session, payload.username, payload.password, payload.role)
 
 
 @router.get("/me", response_model=AuthSession, tags=["Auth"])
-async def me(session: AuthSession = Depends(_current_session)) -> AuthSession:
+def me(session: AuthSession = Depends(_current_session)) -> AuthSession:
     return session
 
 
@@ -145,7 +146,13 @@ async def process_claim(
     3. Aggregator combines all results into a single JSON response.
     """
     pdf_bytes, page_count = await _validated_pdf(file)
-    job = storage.create_job(claim_id, file.filename or "claim.pdf", pdf_bytes, page_count, session.tenant_id, enqueue=False)
+    # The whole pipeline is blocking (model calls take seconds to minutes): keep it off the event loop.
+    response = await run_in_threadpool(_process_now, claim_id, file.filename or "claim.pdf", pdf_bytes, page_count, session.tenant_id)
+    return JSONResponse(content=response.model_dump(mode="json"))
+
+
+def _process_now(claim_id: str, filename: str, pdf_bytes: bytes, page_count: int, tenant_id: str) -> ClaimResponse:
+    job = storage.create_job(claim_id, filename, pdf_bytes, page_count, tenant_id, enqueue=False)
     attempts = AttemptService(storage)
     attempt = attempts.acquire(job.job_id)
     try:
@@ -157,7 +164,7 @@ async def process_claim(
     except Exception:
         attempts.fail(attempt["fence"])
         raise HTTPException(status_code=500, detail="Claim processing failed.")
-    return JSONResponse(content=response.model_dump(mode="json"))
+    return response
 
 
 @router.post(
@@ -174,8 +181,7 @@ async def submit_claim_job(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> ClaimJobSubmitResponse:
     pdf_bytes, page_count = await _validated_pdf(file)
-    job = storage.create_job(claim_id, file.filename or "claim.pdf", pdf_bytes, page_count, session.tenant_id, idempotency_key)
-    _enqueue_job(job)
+    job = await run_in_threadpool(_store_and_enqueue, claim_id, file.filename or "claim.pdf", pdf_bytes, page_count, session.tenant_id, idempotency_key)
     return ClaimJobSubmitResponse(job=job)
 
 
@@ -203,8 +209,8 @@ async def submit_claim_batch(
         claim_id = _claim_id_for_upload(upload, index, claim_ids)
         try:
             pdf_bytes, page_count = await _validated_pdf(upload)
-            job = storage.create_job(claim_id, upload.filename or f"{claim_id}.pdf", pdf_bytes, page_count, session.tenant_id, f"{idempotency_key}:{index}" if idempotency_key else None)
-            _enqueue_job(job)
+            job = await run_in_threadpool(_store_and_enqueue, claim_id, upload.filename or f"{claim_id}.pdf", pdf_bytes, page_count,
+                                          session.tenant_id, f"{idempotency_key}:{index}" if idempotency_key else None)
             jobs.append(job)
         except HTTPException as exc:
             if exc.status_code == 409: raise
@@ -230,7 +236,7 @@ async def submit_claim_batch(
     summary="List recent claim jobs",
     tags=["Claims"],
 )
-async def list_claim_jobs(
+def list_claim_jobs(
     limit: int = 100,
     offset: int = 0,
     status: JobStatus | None = None,
@@ -256,20 +262,20 @@ async def list_claim_jobs(
     summary="Get claim job status",
     tags=["Claims"],
 )
-async def get_claim_job(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimJob:
+def get_claim_job(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimJob:
     job = storage.get_job(job_id)
     _ensure_tenant_access(job, session.tenant_id)
     return job
 
 
 @router.delete("/claims/{job_id}", tags=["Claims"])
-async def delete_claim_job(job_id: str, session: AuthSession = Depends(require_role("administrator"))):
+def delete_claim_job(job_id: str, session: AuthSession = Depends(require_role("administrator"))):
     from app.services.lifecycle import delete_claim
     return delete_claim(storage, job_id, session.tenant_id, session.username)
 
 
 @router.get("/claims/{job_id}/document", tags=["Claims"])
-async def get_claim_document(job_id: str, session: AuthSession = Depends(_current_session)):
+def get_claim_document(job_id: str, session: AuthSession = Depends(_current_session)):
     content = storage.read_pdf(job_id, session.tenant_id)
     return Response(content, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="claim.pdf"', "X-Content-Type-Options": "nosniff"})
 
@@ -280,7 +286,7 @@ async def get_claim_document(job_id: str, session: AuthSession = Depends(_curren
     summary="Get a completed claim extraction result",
     tags=["Claims"],
 )
-async def get_claim_result(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimResponse:
+def get_claim_result(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimResponse:
     return storage.get_result(job_id, session.tenant_id)
 
 
@@ -290,7 +296,7 @@ async def get_claim_result(job_id: str, session: AuthSession = Depends(_current_
     summary="Get the human review state for a claim",
     tags=["Claims"],
 )
-async def get_claim_review(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimReview:
+def get_claim_review(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimReview:
     return storage.get_review(job_id, session.tenant_id)
 
 
@@ -300,7 +306,7 @@ async def get_claim_review(job_id: str, session: AuthSession = Depends(_current_
     summary="Save the human review state for a claim",
     tags=["Claims"],
 )
-async def save_claim_review(
+def save_claim_review(
     job_id: str,
     payload: ClaimReviewUpdate,
     session: AuthSession = Depends(_review_session),
@@ -315,7 +321,7 @@ async def save_claim_review(
     summary="Retry a failed or partial claim job",
     tags=["Claims"],
 )
-async def retry_claim_job(job_id: str, session: AuthSession = Depends(_upload_session)) -> ClaimJob:
+def retry_claim_job(job_id: str, session: AuthSession = Depends(_upload_session)) -> ClaimJob:
     job = storage.retry_job(job_id, session.tenant_id)
     _enqueue_job(job)
     return job
@@ -336,7 +342,7 @@ async def _validated_pdf(file: UploadFile) -> tuple[bytes, int]:
         raise HTTPException(status_code=413, detail="Uploaded PDF exceeds the configured size limit.")
 
     try:
-        page_count = get_page_count(pdf_bytes)
+        page_count = await run_in_threadpool(get_page_count, pdf_bytes)
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Uploaded file is not a valid supported PDF.") from exc
 
@@ -346,6 +352,12 @@ async def _validated_pdf(file: UploadFile) -> tuple[bytes, int]:
             detail=f"PDF has {page_count} pages; maximum allowed is {settings.max_pdf_pages}.",
         )
     return pdf_bytes, page_count
+
+
+def _store_and_enqueue(claim_id, filename, pdf_bytes, page_count, tenant_id, idempotency_key) -> ClaimJob:
+    job = storage.create_job(claim_id, filename, pdf_bytes, page_count, tenant_id, idempotency_key)
+    _enqueue_job(job)
+    return job
 
 
 def _enqueue_job(job: ClaimJob) -> None:
