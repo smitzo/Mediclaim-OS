@@ -1,125 +1,59 @@
 """Identity extraction node."""
 
 from __future__ import annotations
-from app.services.quality import complete
 
 import logging
 
-from app.core.schemas import AGENT_DOCUMENT_MAP, ClaimState, IdentityData
-from app.utils.text_extractors import extract_identity_data_from_text, has_identity_signal
-from app.utils.llm_client import ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only
-from app.utils.pdf_utils import render_selected_pages_to_base64
+from app.agents.common import assigned_pages, call_model, doc_types_for, model_fields, text_context
+from app.core.schemas import ClaimState, IdentityData
+from app.utils.llm_client import ProviderTransientError, provider_configured
+from app.utils.text_extractors import extract_identity_data_from_text
 
 logger = logging.getLogger(__name__)
 
 ID_AGENT_SYSTEM = """Extract identity, policy, and bank details from claim documents.
 
-Return one JSON object only. Use null for missing scalar fields and {} for extra_fields.
-Do not add commentary or markdown. Keep extra_fields brief and only for important values not already mapped.
+Return one JSON object with exactly these keys. Each value is a string copied as printed, or null:
+patient_name, date_of_birth, gender, blood_group, address, contact_number, email,
+id_number, policy_number, insurance_provider, bank_account_number, bank_name,
+ifsc_routing_number, swift_code.
+Also return "extra_fields": an object with at most 5 important values not covered above ({} if none).
 
-Schema:
-{
-  "patient_name": "...",
-  "date_of_birth": "...",
-  "gender": "...",
-  "blood_group": "...",
-  "address": "...",
-  "contact_number": "...",
-  "email": "...",
-  "id_number": "...",
-  "policy_number": "...",
-  "insurance_provider": "...",
-  "bank_account_number": "...",
-  "bank_name": "...",
-  "ifsc_routing_number": "...",
-  "swift_code": "...",
-  "extra_fields": {}
-}"""
+The patient is the person who was treated, not the hospital, doctor or account holder of another person.
+Copy dates exactly as printed. Do not add commentary or markdown."""
 
-ID_DOC_TYPES = {k for k, v in AGENT_DOCUMENT_MAP.items() if v == "id_agent"}
-TEXT_ONLY_MIN_CHARS = 80
-TEXT_SNIPPET_LIMIT = 1400
+ID_DOC_TYPES = doc_types_for("id_agent")
 
 
 def id_agent(state: ClaimState) -> dict:
     logger.info("[ID Agent] Stage started")
-
     if state.segregator_output is None:
-        errors = state.errors.copy() if state.errors else []
-        errors.append("ID Agent: segregator output not available")
-        return {"errors": errors}
+        return {"errors": ["ID Agent: segregator output not available"]}
 
-    doc_map = state.segregator_output.document_page_map
-    assigned_pages: list[int] = []
-    for doc_type in ID_DOC_TYPES:
-        assigned_pages.extend(doc_map.get(doc_type, []))
-    assigned_pages = sorted(set(assigned_pages))
-    logger.info("[ID Agent] Assigned %d page(s)", len(assigned_pages))
-
-    if not assigned_pages:
-        logger.info("[ID Agent] No pages assigned - skipping")
+    pages = assigned_pages(state, ID_DOC_TYPES)
+    logger.info("[ID Agent] Assigned %d page(s)", len(pages))
+    if not pages:
         return {"identity_data": None}
 
-    prompt = (
-        f"Claim ID: {state.claim_id}\n"
-        f"Pages: {assigned_pages}\n\n"
-        "Extract identity, policy, and bank details from only these pages."
-    )
-    text_context = _build_text_context(state, assigned_pages)
-    local_identity = extract_identity_data_from_text(text_context)
-    if complete("identity", local_identity):
-        logger.info("[ID Agent] Returning deterministic text extraction result")
-        return {"identity_data": local_identity, "extraction_methods": {"identity": "text"}}
+    context, truncated = text_context(state, pages)
+    reasons = ["identity: page text exceeded the model context budget"] if truncated else []
+    errors: list[str] = []
+    if provider_configured():
+        prompt = f"Claim ID: {state.claim_id}\nPages: {pages}\n\nPage text:\n{context}"
+        try:
+            result = call_model(ID_AGENT_SYSTEM, prompt, state, pages, max_tokens=1024)
+            identity = IdentityData(**model_fields(IdentityData, result))
+            logger.info("[ID Agent] Extraction complete")
+            return {"identity_data": identity, "extraction_methods": {"identity": "model"}, "review_reasons": reasons}
+        except ProviderTransientError:
+            raise
+        except Exception:
+            logger.error("[ID Agent] Model extraction failed; using text rules")
+            errors.append("Identity extraction unavailable.")
 
-    try:
-        if _should_use_text_only(state, assigned_pages):
-            result = call_llm_json_text_only(
-                ID_AGENT_SYSTEM,
-                f"{prompt}\n\nPage text:\n{text_context}",
-                max_tokens=1024,
-            )
-        else:
-            _ensure_page_images(state, assigned_pages)
-            images = [state.page_images[p] for p in assigned_pages if p in state.page_images]
-            messages = build_vision_message(
-                f"{prompt}\n\nPage text:\n{text_context}",
-                images,
-            )
-            result = call_llm_json(ID_AGENT_SYSTEM, messages, max_tokens=1024)
-
-        identity_data = IdentityData(**{
-            k: v for k, v in result.items()
-            if k in IdentityData.model_fields or k == "extra_fields"
-        })
-        logger.info("[ID Agent] Extraction complete")
-        return {"identity_data": identity_data, "extraction_methods": {"identity": "model"}}
-    except Exception as exc:
-        if isinstance(exc, ProviderTransientError): raise
-        logger.error("[ID Agent] Extraction failed")
-        fallback_data = extract_identity_data_from_text(text_context)
-        if has_identity_signal(fallback_data):
-            logger.info("[ID Agent] Recovered identity data from local text fallback")
-            return {"identity_data": fallback_data}
-
-        errors = state.errors.copy() if state.errors else []
-        errors.append("Identity extraction unavailable.")
-        return {"identity_data": IdentityData(), "errors": errors}
-
-
-def _build_text_context(state: ClaimState, pages: list[int]) -> str:
-    parts = []
-    for page in pages:
-        text = (state.page_texts.get(page) or "").strip()
-        snippet = text[:TEXT_SNIPPET_LIMIT] if text else "(no extractable text)"
-        parts.append(f"Page {page}:\n{snippet}")
-    return "\n\n".join(parts)
-
-
-def _should_use_text_only(state: ClaimState, pages: list[int]) -> bool:
-    return all(len((state.page_texts.get(page) or "").strip()) >= TEXT_ONLY_MIN_CHARS for page in pages)
-
-
-def _ensure_page_images(state: ClaimState, pages: list[int]) -> None:
-    missing_pages = [page for page in pages if page not in state.page_images]
-    if missing_pages:
-        state.page_images.update(render_selected_pages_to_base64(state.pdf_bytes, missing_pages, dpi=120))
+    return {
+        "identity_data": extract_identity_data_from_text(context),
+        "extraction_methods": {"identity": "text"},
+        "review_reasons": [*reasons, "identity: extracted by text rules without a model"],
+        "errors": errors,
+    }

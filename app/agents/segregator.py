@@ -12,7 +12,7 @@ from app.core.schemas import (
     SegregatorOutput,
     DOCUMENT_TYPES,
 )
-from app.utils.llm_client import ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only
+from app.utils.llm_client import ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only, provider_configured
 from app.utils.pdf_utils import extract_page_texts, get_page_count, render_selected_pages_to_base64
 
 logger = logging.getLogger(__name__)
@@ -75,14 +75,17 @@ def segregator_agent(state: ClaimState) -> ClaimState:
     state.page_texts = page_texts
     logger.info("[Segregator] Extracted text from %d pages", len(page_texts))
 
-    errors = list(state.errors or [])
+    errors: list[str] = []
+    review_reasons: list[str] = []
+    use_model = provider_configured()
 
     result: list[dict] = []
     unresolved_pages: list[int] = []
 
     for page in range(total_pages):
-        # Resolve obvious text-heavy pages locally before spending an LLM call.
-        heuristic = _heuristic_classify_page(page, page_texts.get(page, ""))
+        # Resolve obvious text-heavy pages locally before spending an LLM call. With a model
+        # available, a single keyword hit is not enough to skip it.
+        heuristic = _heuristic_classify_page(page, page_texts.get(page, ""), min_score=2 if use_model else 1)
         if heuristic is not None:
             result.append(heuristic)
         else:
@@ -93,6 +96,12 @@ def segregator_agent(state: ClaimState) -> ClaimState:
         len(result),
         total_pages,
     )
+
+    if unresolved_pages and not use_model:
+        review_reasons.append(f"classification: {len(unresolved_pages)} page(s) left unclassified without a model")
+        result.extend({"page_number": page, "document_type": "other", "confidence": "low",
+                       "description": "Unclassified without a model"} for page in unresolved_pages)
+        unresolved_pages = []
 
     unresolved_chunks = _chunk_pages(unresolved_pages, SEGREGATOR_CHUNK_SIZE)
     pages_needing_vision = sorted({
@@ -163,6 +172,7 @@ def segregator_agent(state: ClaimState) -> ClaimState:
         "page_images": page_images,
         "segregator_output": state.segregator_output,
         "errors": errors,
+        "review_reasons": review_reasons,
     }
 
 
@@ -178,7 +188,7 @@ def _classify_chunk(
         f"Pages in this chunk: {chunk}\n\n"
         "Classify each page into exactly one document type and preserve the original page_number values.\n\n"
         f"Page text:\n{_build_text_context(chunk, page_texts)}\n\n"
-        f"Return a JSON array with exactly {len(chunk)} elements."
+        f"Return the JSON object with a \"pages\" array of exactly {len(chunk)} entries."
     )
 
     last_error: Exception | None = None
@@ -273,7 +283,7 @@ def _should_use_text_only(chunk: list[int], page_texts: dict[int, str]) -> bool:
     return all(len((page_texts.get(page) or "").strip()) >= SEGREGATOR_TEXT_ONLY_MIN_CHARS for page in chunk)
 
 
-def _heuristic_classify_page(page_number: int, page_text: str) -> dict | None:
+def _heuristic_classify_page(page_number: int, page_text: str, min_score: int = 1) -> dict | None:
     text = re.sub(r"\s+", " ", (page_text or "").strip()).lower()
     if len(text) < 80:
         return None
@@ -289,12 +299,12 @@ def _heuristic_classify_page(page_number: int, page_text: str) -> dict | None:
 
     matches.sort(key=lambda item: item[1], reverse=True)
     top_doc_type, top_score, description = matches[0]
-    if top_score < 2 and len(matches) > 1 and matches[1][1] == top_score:
+    if top_score < min_score or (len(matches) > 1 and matches[1][1] == top_score):
         return None
 
     return {
         "page_number": page_number,
         "document_type": top_doc_type,
-        "confidence": "medium" if top_score == 2 else "high",
+        "confidence": "high" if top_score >= 3 else "medium" if top_score == 2 else "low",
         "description": description,
     }

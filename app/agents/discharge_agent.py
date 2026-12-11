@@ -1,178 +1,77 @@
 """Discharge summary extraction node."""
 
 from __future__ import annotations
-from app.services.quality import complete
 
 import logging
 from typing import Any
 
-from app.core.schemas import AGENT_DOCUMENT_MAP, ClaimState, DischargeSummaryData
-from app.utils.llm_client import ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only
-from app.utils.pdf_utils import render_selected_pages_to_base64
-from app.utils.text_extractors import extract_discharge_data_from_text, has_discharge_signal
+from app.agents.common import assigned_pages, call_model, doc_types_for, model_fields, text_context
+from app.core.schemas import ClaimState, DischargeSummaryData
+from app.utils.llm_client import ProviderTransientError, provider_configured
+from app.utils.text_extractors import extract_discharge_data_from_text
 
 logger = logging.getLogger(__name__)
 
 DISCHARGE_SYSTEM = """You extract clinical claim data from discharge summaries and prescriptions.
 
-Return one JSON object only. Use null for missing scalar fields, [] for empty lists, and {} for extra_fields.
-Do not add commentary or markdown. Keep extra_fields brief.
+Return one JSON object with exactly these keys:
+- admission_date, discharge_date, length_of_stay, admission_diagnosis, final_diagnosis,
+  attending_physician, hospital_name, mrn, treatment_summary, follow_up_instructions,
+  condition_at_discharge: string copied as printed, or null
+- discharge_medications: list of strings, one per medicine ([] if none)
+- prescriptions: list of objects with drug_name, dosage, frequency, duration, instructions
+  (string or null each; [] if none)
+- extra_fields: object with at most 5 important values not covered above ({} if none)
 
-Schema:
-{
-  "admission_date": "...",
-  "discharge_date": "...",
-  "length_of_stay": "...",
-  "admission_diagnosis": "...",
-  "final_diagnosis": "...",
-  "attending_physician": "...",
-  "hospital_name": "...",
-  "mrn": "...",
-  "treatment_summary": "...",
-  "discharge_medications": ["..."],
-  "follow_up_instructions": "...",
-  "condition_at_discharge": "...",
-  "prescriptions": [
-    {
-      "drug_name": "...",
-      "dosage": "...",
-      "frequency": "...",
-      "duration": "...",
-      "instructions": "..."
-    }
-  ],
-  "extra_fields": {}
-}"""
+hospital_name is the hospital's name from the letterhead, not its address or registration number.
+Copy dates exactly as printed. Do not add commentary or markdown."""
 
-DISCHARGE_DOC_TYPES = {k for k, v in AGENT_DOCUMENT_MAP.items() if v == "discharge_agent"}
-TEXT_ONLY_MIN_CHARS = 80
-TEXT_SNIPPET_LIMIT = 1200
+DISCHARGE_DOC_TYPES = doc_types_for("discharge_agent")
 
 
 def discharge_agent(state: ClaimState) -> dict:
     logger.info("[Discharge Agent] Stage started")
-
     if state.segregator_output is None:
-        errors = state.errors.copy() if state.errors else []
-        errors.append("Discharge Agent: segregator output not available")
-        return {"errors": errors}
+        return {"errors": ["Discharge Agent: segregator output not available"]}
 
-    doc_map = state.segregator_output.document_page_map
-    assigned_pages: list[int] = []
-    for doc_type in DISCHARGE_DOC_TYPES:
-        assigned_pages.extend(doc_map.get(doc_type, []))
-    assigned_pages = sorted(set(assigned_pages))
-    logger.info("[Discharge Agent] Assigned %d page(s)", len(assigned_pages))
-
-    if not assigned_pages:
-        logger.info("[Discharge Agent] No pages assigned - skipping")
+    pages = assigned_pages(state, DISCHARGE_DOC_TYPES)
+    logger.info("[Discharge Agent] Assigned %d page(s)", len(pages))
+    if not pages:
         return {"discharge_data": None}
 
-    summary_pages = sorted(doc_map.get("discharge_summary", []))
-    prescription_pages = sorted(doc_map.get("prescription", []))
-    local_discharge = extract_discharge_data_from_text(_build_text_context(state, assigned_pages))
-    if complete("discharge_summary", local_discharge):
-        logger.info("[Discharge Agent] Returning deterministic text extraction result")
-        return {"discharge_data": local_discharge, "extraction_methods": {"discharge_summary": "text"}}
+    doc_map = state.segregator_output.document_page_map
+    groups = [(purpose, sorted(doc_map.get(doc_type, []))) for purpose, doc_type in
+              (("discharge summary", "discharge_summary"), ("prescription", "prescription"))]
+    reasons: list[str] = []
+    errors: list[str] = []
+    if provider_configured():
+        try:
+            merged: dict[str, Any] = {"extra_fields": {}, "discharge_medications": [], "prescriptions": []}
+            for purpose, group_pages in groups:
+                if group_pages:
+                    context, truncated = text_context(state, group_pages)
+                    if truncated:
+                        reasons.append(f"discharge_summary: {purpose} text exceeded the model context budget")
+                    logger.info("[Discharge Agent] Extracting %s from pages %s", purpose, group_pages)
+                    prompt = (f"Claim ID: {state.claim_id}\nDocument group: {purpose}\nPages: {group_pages}\n\n"
+                              f"Page text:\n{context}")
+                    merged = _merge_discharge_payloads(merged, call_model(DISCHARGE_SYSTEM, prompt, state, group_pages, 1536))
+            discharge = DischargeSummaryData(**model_fields(DischargeSummaryData, merged))
+            logger.info("[Discharge Agent] Extraction complete | prescriptions=%d", len(discharge.prescriptions))
+            return {"discharge_data": discharge, "extraction_methods": {"discharge_summary": "model"}, "review_reasons": reasons}
+        except ProviderTransientError:
+            raise
+        except Exception:
+            logger.error("[Discharge Agent] Model extraction failed; using text rules")
+            errors.append("Discharge extraction unavailable.")
 
-    try:
-        result = _extract_and_merge(state, summary_pages, prescription_pages)
-        discharge_data = _build_discharge_data(result)
-        logger.info(
-            "[Discharge Agent] Extraction complete | prescriptions=%d",
-            len(discharge_data.prescriptions),
-        )
-        return {"discharge_data": discharge_data, "extraction_methods": {"discharge_summary": "model"}}
-    except Exception as exc:
-        if isinstance(exc, ProviderTransientError): raise
-        logger.error("[Discharge Agent] Extraction failed")
-        errors = state.errors.copy() if state.errors else []
-        errors.append("Discharge extraction unavailable.")
-        return {"discharge_data": local_discharge, "extraction_methods": {"discharge_summary": "text"}, "errors": errors}
-
-
-def _extract_and_merge(
-    state: ClaimState,
-    summary_pages: list[int],
-    prescription_pages: list[int],
-) -> dict[str, Any]:
-    merged: dict[str, Any] = {"extra_fields": {}, "discharge_medications": [], "prescriptions": []}
-
-    if summary_pages:
-        summary_result = _run_discharge_call(
-            state=state,
-            pages=summary_pages,
-            purpose="discharge summary",
-            max_tokens=1536,
-        )
-        merged = _merge_discharge_payloads(merged, summary_result)
-
-    if prescription_pages:
-        prescription_result = _run_discharge_call(
-            state=state,
-            pages=prescription_pages,
-            purpose="prescription",
-            max_tokens=1536,
-        )
-        merged = _merge_discharge_payloads(merged, prescription_result)
-
-    if not summary_pages and not prescription_pages:
-        assigned_pages = sorted({
-            *summary_pages,
-            *prescription_pages,
-        })
-        generic_result = _run_discharge_call(
-            state=state,
-            pages=assigned_pages,
-            purpose="clinical pages",
-            max_tokens=1536,
-        )
-        merged = _merge_discharge_payloads(merged, generic_result)
-
-    return merged
-
-
-def _run_discharge_call(
-    state: ClaimState,
-    pages: list[int],
-    purpose: str,
-    max_tokens: int,
-) -> dict[str, Any]:
-    logger.info("[Discharge Agent] Extracting %s from pages %s", purpose, pages)
-    prompt = (
-        f"Claim ID: {state.claim_id}\n"
-        f"Document group: {purpose}\n"
-        f"Pages: {pages}\n\n"
-        f"Extract the discharge and prescription schema from only these pages."
-    )
-
-    if _should_use_text_only(state, pages):
-        text_prompt = f"{prompt}\n\nPage text:\n{_build_text_context(state, pages)}"
-        return call_llm_json_text_only(DISCHARGE_SYSTEM, text_prompt, max_tokens=max_tokens)
-
-    _ensure_page_images(state, pages)
-    images = [state.page_images[p] for p in pages if p in state.page_images]
-    messages = build_vision_message(f"{prompt}\n\nPage text:\n{_build_text_context(state, pages)}", images)
-    return call_llm_json(DISCHARGE_SYSTEM, messages, max_tokens=max_tokens)
-
-
-def _build_text_context(state: ClaimState, pages: list[int]) -> str:
-    parts = []
-    for page in pages:
-        text = (state.page_texts.get(page) or "").strip()
-        snippet = text[:TEXT_SNIPPET_LIMIT] if text else "(no extractable text)"
-        parts.append(f"Page {page}:\n{snippet}")
-    return "\n\n".join(parts)
-
-
-def _should_use_text_only(state: ClaimState, pages: list[int]) -> bool:
-    return all(len((state.page_texts.get(page) or "").strip()) >= TEXT_ONLY_MIN_CHARS for page in pages)
-
-
-def _ensure_page_images(state: ClaimState, pages: list[int]) -> None:
-    missing_pages = [page for page in pages if page not in state.page_images]
-    if missing_pages:
-        state.page_images.update(render_selected_pages_to_base64(state.pdf_bytes, missing_pages, dpi=120))
+    context, _ = text_context(state, pages)
+    return {
+        "discharge_data": extract_discharge_data_from_text(context),
+        "extraction_methods": {"discharge_summary": "text"},
+        "review_reasons": ["discharge_summary: extracted by text rules without a model"],
+        "errors": errors,
+    }
 
 
 def _merge_discharge_payloads(base: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
@@ -201,12 +100,6 @@ def _merge_discharge_payloads(base: dict[str, Any], incoming: dict[str, Any]) ->
     )
     base["extra_fields"] = {**(base.get("extra_fields") or {}), **(incoming.get("extra_fields") or {})}
     return base
-
-
-def _build_discharge_data(result: dict[str, Any]) -> DischargeSummaryData:
-    valid_fields = DischargeSummaryData.model_fields.keys()
-    filtered = {k: v for k, v in result.items() if k in valid_fields or k == "extra_fields"}
-    return DischargeSummaryData(**filtered)
 
 
 def _dedupe_strings(values: list[str]) -> list[str]:

@@ -61,13 +61,7 @@ def aggregator(state: ClaimState) -> dict[str, Any]:
         extracted_data["discharge_summary"] = state.discharge_data.model_dump(exclude_none=False, mode="json")
 
     if state.bill_data:
-        bill_dict = state.bill_data.model_dump(exclude_none=False, mode="json")
-        # Serialize BillLineItem objects that may remain as models
-        bill_dict["line_items"] = [
-            item if isinstance(item, dict) else item.model_dump()
-            for item in (state.bill_data.line_items or [])
-        ]
-        extracted_data["itemized_bill"] = bill_dict
+        extracted_data["itemized_bill"] = state.bill_data.model_dump(exclude_none=False, mode="json")
 
     # -----------------------------------------------------------------------
     # Processing summary
@@ -76,7 +70,8 @@ def aggregator(state: ClaimState) -> dict[str, Any]:
     evidence = build_evidence(extracted_data, state.page_texts, doc_map, state.extraction_methods)
     findings = validate_claim(extracted_data, evidence)
     quality = quality_summary(extracted_data, evidence)
-    quality["requires_review"] = quality["requires_review"] or bool(findings)
+    quality["review_reasons"] = _unique_errors(state.review_reasons)
+    quality["requires_review"] = quality["requires_review"] or bool(findings) or bool(quality["review_reasons"])
     processing_summary: dict[str, Any] = {
         "total_pages": state.total_pages,
         "document_types_found": list(doc_map.keys()),

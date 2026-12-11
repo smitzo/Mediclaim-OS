@@ -18,8 +18,7 @@ def extract_identity_data_from_text(text: str) -> IdentityData:
         patient_name=_search(compact, [
             r'"patient_name"\s*:\s*"([^"]+)"',
             r"patient name[:\s]+([A-Z][A-Za-z ,.'-]{2,})",
-            r"name of patient[:\s]+([A-Z][A-Za-z ,.'-]{2,})",
-            r"name[:\s]+([A-Z][A-Za-z ,.'-]{2,})",
+            r"name of (?:the )?patient[:\s]+([A-Z][A-Za-z ,.'-]{2,})",
         ]),
         date_of_birth=_search(compact, [
             r'"date_of_birth"\s*:\s*"([^"]+)"',
@@ -67,20 +66,13 @@ def extract_identity_data_from_text(text: str) -> IdentityData:
         ]),
         ifsc_routing_number=_search(compact, [
             r'"ifsc_routing_number"\s*:\s*"([^"]+)"',
-            r"(?:ifsc|routing number)[:\s]+([A-Za-z0-9\-]{4,})",
+            r"(?:ifsc(?: code)?|routing number)[:\s]+([A-Z]{4}0[A-Z0-9]{6}|\d{9})\b",
         ]),
         swift_code=_search(compact, [
             r'"swift_code"\s*:\s*"([^"]+)"',
             r"swift(?: code)?[:\s]+([A-Za-z0-9\-]{4,})",
         ]),
         extra_fields={},
-    )
-
-
-def has_identity_signal(data: IdentityData) -> bool:
-    return bool(
-        (data.patient_name and (data.date_of_birth or data.policy_number or data.id_number))
-        or (data.bank_account_number and (data.bank_name or data.ifsc_routing_number))
     )
 
 
@@ -94,7 +86,7 @@ def extract_discharge_data_from_text(text: str) -> DischargeSummaryData:
         admission_diagnosis=_search(compact, [r"(?:admission diagnosis|diagnosis on admission)[:\s]+(.+?)(?:final diagnosis|attending physician|hospital name|mrn|$)"]),
         final_diagnosis=_search(compact, [r"(?:final diagnosis|diagnosis at discharge)[:\s]+(.+?)(?:attending physician|hospital name|mrn|$)"]),
         attending_physician=_search(compact, [r"(?:attending physician|physician|doctor)[:\s]+([A-Za-z ,.]+)"]),
-        hospital_name=_search(compact, [r"(?:hospital name|hospital)[:\s]+([A-Za-z0-9 &.\-]{3,})"]),
+        hospital_name=_search(compact, [r"(?:hospital name|name of hospital)[:\s]+([A-Za-z0-9 &.\-]{3,})"]),
         mrn=_search(compact, [r"(?:mrn|medical record number)[:\s]+([A-Za-z0-9\-]{3,})"]),
         treatment_summary=_search(compact, [r"(?:treatment summary|hospital course|course in hospital)[:\s]+(.+?)(?:discharge medications|follow up|condition at discharge|$)"]),
         discharge_medications=discharge_medications,
@@ -103,19 +95,6 @@ def extract_discharge_data_from_text(text: str) -> DischargeSummaryData:
         prescriptions=_extract_prescriptions(text),
         extra_fields={},
     )
-
-
-def has_discharge_signal(data: DischargeSummaryData) -> bool:
-    signals = [
-        data.admission_date,
-        data.discharge_date,
-        data.final_diagnosis,
-        data.attending_physician,
-        data.hospital_name,
-        data.mrn,
-        data.treatment_summary,
-    ]
-    return sum(1 for item in signals if item) >= 2 or bool(data.prescriptions)
 
 
 def extract_bill_data_from_text(text: str) -> ItemizedBillData:
@@ -140,10 +119,6 @@ def extract_bill_data_from_text(text: str) -> ItemizedBillData:
         payment_method=_search(compact, [r"(?:payment method|paid by|mode of payment)[:\s]+([A-Za-z ]{3,})"]),
         extra_fields={"derived_fields": ["total_amount"]} if total_amount is None and line_items else {},
     )
-
-
-def has_bill_signal(data: ItemizedBillData) -> bool:
-    return bool(data.bill_number or data.total_amount or data.line_items)
 
 
 def _extract_bill_line_items(text: str) -> list[BillLineItem]:

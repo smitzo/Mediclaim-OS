@@ -40,3 +40,19 @@ def test_gemini_supported_client_parts_and_usage(monkeypatch):
         result = llm_client._call_gemini_json("Return JSON", [{"inline_data": {"data": base64.b64encode(b"synthetic-image").decode(), "mime_type": "image/png"}}, "text"], "configured-model", 100)
         assert result["patient_name"] == "Synthetic"
         assert budget.snapshot()["output_tokens"] == 7
+
+
+def test_missing_credentials_fail_fast_without_spending_budget(monkeypatch):
+    monkeypatch.setattr(llm_client, "openai_api_key", "")
+    monkeypatch.setattr(llm_client, "provider", "openai")
+    with budget_scope() as budget:
+        with pytest.raises(llm_client.ProviderNotConfigured):
+            llm_client.call_llm_json_text_only("JSON", "synthetic")
+        assert budget.snapshot()["calls"] == 0
+
+
+def test_single_keyword_page_is_left_for_the_model():
+    from app.agents.segregator import _heuristic_classify_page
+    text = "Patient visited the clinic and received an invoice for services rendered on the stated date."
+    assert _heuristic_classify_page(0, text, min_score=2) is None
+    assert _heuristic_classify_page(0, text)["confidence"] == "low"

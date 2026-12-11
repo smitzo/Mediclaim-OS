@@ -1,12 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import pytest
 from app.services.provider_budget import ProviderBudget, ProviderBudgetExceeded
-from app.services.quality import complete, quality_summary
+from app.services.quality import missing_fields, quality_summary
 from app.core.schemas import IdentityData
 
 
 def test_signal_is_not_completeness():
-    assert not complete("identity", IdentityData(patient_name="Synthetic Patient"))
+    assert missing_fields("identity", IdentityData(patient_name="Synthetic Patient").model_dump()) == ["policy_number"]
     assert quality_summary({}, {})["requires_review"]
 
 

@@ -10,9 +10,6 @@ def missing_fields(section, payload):
     return [field for field in REQUIRED[section] if payload.get(field) in (None, "", [])]
 
 
-def complete(section, model): return not missing_fields(section, model.model_dump())
-
-
 def quality_summary(data, evidence):
     missing = [f"{section}.{field}" for section in REQUIRED for field in missing_fields(section, data.get(section, {}))]
     unsupported = [path for path, item in evidence.items() if item.verification == "missing_evidence"]

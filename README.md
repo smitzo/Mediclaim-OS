@@ -106,12 +106,10 @@ This follows the assignment rule that extraction agents should not process the w
 
 ### 4. Extraction
 
-Each extraction agent now uses a text-first strategy:
+Each extraction agent is model-first:
 
-- deterministic text extraction is attempted first
-- OpenAI or the configured LLM is used only if needed
-
-This makes the pipeline more stable when model JSON output is incomplete or rate-limited.
+- the configured LLM reads the full text of the agent's pages (images too for pages without a text layer)
+- regex rules are a fallback when no provider is configured or the call fails, and such results always require review
 
 ### 5. Aggregation
 
@@ -401,9 +399,9 @@ The frontend is still run separately from `frontend/` unless you add it to Compo
 
 ## Notes
 
-- Small and text-based PDFs work best because deterministic extraction can recover fields even if LLM JSON is incomplete.
+- Without a provider the pipeline still runs on text rules, but every such result is marked for review.
 - Large batches should use the async job endpoints so HTTP workers are not blocked.
-- Large PDFs may still depend on LLM quota and rate limits, but text-first extraction and lazy rendering reduce unnecessary model calls and memory usage.
+- Large PDFs may still depend on LLM quota and rate limits, but text-only prompts and lazy rendering reduce unnecessary vision calls and memory usage.
 - The system logs every stage to make debugging easier.
 
 ## Submission Summary

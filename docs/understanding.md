@@ -392,12 +392,20 @@ cash_receipt
 other
 ```
 
-The project uses a text-first strategy:
+Classification uses a text-first strategy:
 
 1. Extract text from the PDF page.
-2. Apply local keyword and structure heuristics.
-3. Use the LLM only when needed.
-4. Render page images lazily for visual fallback.
+2. Apply local keyword heuristics. With a model configured, a page is settled
+   locally only on two or more distinct keyword hits with no tie.
+3. Send the remaining pages to the LLM.
+4. Render page images lazily for pages without a usable text layer.
+
+Extraction is model-first. When a provider is configured each agent sends the
+full text of its assigned pages (up to a per-call budget; anything cut marks
+the section for review). Regex rules run only when no provider is configured
+or the model call fails, record method `text`, and always mark the result for
+review. Measured on realistic specimen claims, regex "completeness" was not
+correctness: laboratory values were read as charges, label words as names.
 
 This matters because many hospital bills and forms are text-based PDFs. Rendering every page to an image would be slower and more memory intensive.
 
@@ -406,7 +414,7 @@ Why text-first?
 - Text is smaller than images.
 - Text extraction is faster than image rendering.
 - Text-only LLM prompts are cheaper than vision prompts.
-- Deterministic heuristics are easier to debug.
+- Keyword heuristics are easier to debug for page classification.
 
 Why not always use OCR?
 

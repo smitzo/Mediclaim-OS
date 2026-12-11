@@ -20,7 +20,7 @@ def test_real_graph_worker_api_and_review_without_external_calls(client, monkeyp
     monkeypatch.setattr(tasks, "storage", routes.storage)
     monkeypatch.setattr(tasks, "process_claim_pdf", process_claim_pdf)
     def forbidden(*args, **kwargs): raise AssertionError("Complete synthetic text should not require a provider.")
-    for module in ("app.agents.id_agent", "app.agents.discharge_agent", "app.agents.bill_agent", "app.agents.segregator"):
+    for module in ("app.agents.common", "app.agents.segregator"):
         monkeypatch.setattr(module+".call_llm_json", forbidden)
         monkeypatch.setattr(module+".call_llm_json_text_only", forbidden)
     response = client.post("/api/claims", data={"claim_id": "Synthetic Integration"}, files={"file": ("synthetic.pdf", synthetic_pdf())})
@@ -44,3 +44,35 @@ def test_conflicting_complete_documents_require_review():
     assert result.status == "success"
     assert result.processing_summary["quality"]["requires_review"]
     assert "patient_mismatch" in {finding.code for finding in result.validation_findings}
+
+
+def test_text_rules_without_a_model_always_require_review():
+    result = process_claim_pdf("Synthetic text-only claim", synthetic_pdf(0))
+    quality = result.processing_summary["quality"]
+    assert quality["requires_review"]
+    assert any("text rules" in reason for reason in quality["review_reasons"])
+    assert {item.method for item in result.field_evidence.values()} <= {"text", "derived", "unknown"}
+
+
+def test_configured_model_is_used_even_when_text_rules_look_complete(monkeypatch):
+    calls = []
+    def model(system_prompt, prompt, max_tokens=0):
+        if "expert medical document analyst" in system_prompt:
+            return {"pages": [{"document_type": "identity_document", "confidence": "high"}]}
+        calls.append(system_prompt.split("\n", 1)[0])
+        if "identity" in system_prompt:
+            return {"patient_name": "Synthetic Patient", "policy_number": "TEST-001"}
+        if "clinical" in system_prompt:
+            return {"admission_date": "2026-10-01", "discharge_date": "2026-10-03", "final_diagnosis": "Synthetic condition",
+                    "hospital_name": "Example Hospital"}
+        return {"currency": "INR", "bill_number": "BILL-001", "line_items": [{"description": "Consultation", "amount": 0.30}],
+                "total_amount": 0.30}
+    for module in ("app.agents.id_agent", "app.agents.discharge_agent", "app.agents.bill_agent", "app.agents.segregator"):
+        monkeypatch.setattr(module+".provider_configured", lambda: True)
+    monkeypatch.setattr("app.agents.common.call_llm_json_text_only", model)
+    monkeypatch.setattr("app.agents.segregator.call_llm_json_text_only", model)
+    result = process_claim_pdf("Synthetic model claim", synthetic_pdf(0))
+    assert len(calls) == 3
+    assert result.extracted_data["itemized_bill"]["line_items"] == [
+        {"date": None, "description": "Consultation", "quantity": None, "unit_price": None, "amount": "0.30"}]
+    assert {result.field_evidence[path].method for path in ("identity.patient_name", "itemized_bill.total_amount")} == {"model"}

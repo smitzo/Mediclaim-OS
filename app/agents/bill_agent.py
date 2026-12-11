@@ -1,139 +1,77 @@
 """Itemized bill extraction node."""
 
 from __future__ import annotations
-from app.services.quality import complete
 
 import logging
 from typing import Any
 
-from app.core.schemas import AGENT_DOCUMENT_MAP, BillLineItem, ClaimState, ItemizedBillData
-from app.utils.llm_client import ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only
-from app.utils.pdf_utils import render_selected_pages_to_base64
-from app.utils.text_extractors import extract_bill_data_from_text, has_bill_signal
+from app.agents.common import assigned_pages, call_model, doc_types_for, text_context
+from app.core.schemas import BillLineItem, ClaimState, ItemizedBillData
+from app.utils.llm_client import ProviderTransientError, provider_configured
+from app.utils.text_extractors import extract_bill_data_from_text
 
 logger = logging.getLogger(__name__)
 
 BILL_SYSTEM = """You extract medical billing data from itemized bills, receipts, and investigation reports.
 
-Return one JSON object only. Monetary fields must be numeric or null. Use [] for line_items and {} for extra_fields.
-Do not add commentary or markdown. Keep extra_fields brief.
+Return one JSON object with exactly these keys:
+- currency: ISO code such as "INR" (Rs., Rs and the rupee sign mean INR), or null
+- bill_number, bill_date, hospital_name, patient_name, payment_method: string copied as printed, or null
+- line_items: list of {"date", "description", "quantity", "unit_price", "amount"}; one entry per printed
+  charge row ([] if none), including the last row before a carried-forward or total line.
+  Laboratory result values are not charges. Carried-forward amounts are not totals.
+- subtotal, tax, discount, insurance_payment, total_amount, patient_responsibility: number or null
+- extra_fields: object with at most 5 important values not covered above ({} if none)
 
-Schema:
-{
-  "bill_number": "...",
-  "bill_date": "...",
-  "hospital_name": "...",
-  "patient_name": "...",
-  "line_items": [
-    {
-      "date": "...",
-      "description": "...",
-      "quantity": 1,
-      "unit_price": 500.00,
-      "amount": 500.00
-    }
-  ],
-  "subtotal": 0.00,
-  "tax": 0.00,
-  "discount": 0.00,
-  "insurance_payment": 0.00,
-  "total_amount": 0.00,
-  "patient_responsibility": 0.00,
-  "payment_method": "...",
-  "extra_fields": {}
-}"""
+Amounts are plain numbers without grouping separators (2,43,200.25 becomes 243200.25).
+total_amount is the net bill after discounts. Do not add commentary or markdown."""
 
-BILL_DOC_TYPES = {k for k, v in AGENT_DOCUMENT_MAP.items() if v == "bill_agent"}
-TEXT_ONLY_MIN_CHARS = 80
-TEXT_SNIPPET_LIMIT = 1000
-BILL_CHUNK_SIZE = 1
+BILL_DOC_TYPES = doc_types_for("bill_agent")
 
 
 def bill_agent(state: ClaimState) -> dict:
     logger.info("[Bill Agent] Stage started")
-
     if state.segregator_output is None:
-        errors = state.errors.copy() if state.errors else []
-        errors.append("Bill Agent: segregator output not available")
-        return {"errors": errors}
+        return {"errors": ["Bill Agent: segregator output not available"]}
 
-    doc_map = state.segregator_output.document_page_map
-    assigned_pages: list[int] = []
-    for doc_type in BILL_DOC_TYPES:
-        assigned_pages.extend(doc_map.get(doc_type, []))
-    assigned_pages = sorted(set(assigned_pages))
-    logger.info("[Bill Agent] Assigned %d page(s)", len(assigned_pages))
-
-    if not assigned_pages:
-        logger.info("[Bill Agent] No pages assigned - skipping")
+    pages = assigned_pages(state, BILL_DOC_TYPES)
+    logger.info("[Bill Agent] Assigned %d page(s)", len(pages))
+    if not pages:
         return {"bill_data": None}
 
-    local_bill = extract_bill_data_from_text(_build_text_context(state, assigned_pages))
-    if complete("itemized_bill", local_bill):
-        logger.info("[Bill Agent] Returning deterministic text extraction result")
-        return {"bill_data": local_bill, "extraction_methods": {"itemized_bill": "text"}}
+    errors: list[str] = []
+    if provider_configured():
+        try:
+            merged, reasons = _extract_billing_pages(state, pages)
+            bill = _build_bill_data(merged)
+            logger.info("[Bill Agent] Extraction complete | line_items=%d", len(bill.line_items))
+            return {"bill_data": bill, "extraction_methods": {"itemized_bill": "model"}, "review_reasons": reasons}
+        except ProviderTransientError:
+            raise
+        except Exception:
+            logger.error("[Bill Agent] Model extraction failed; using text rules")
+            errors.append("Bill extraction unavailable.")
 
-    try:
-        merged = _extract_billing_chunks(state, assigned_pages)
-        bill_data = _build_bill_data(merged)
-        logger.info(
-            "[Bill Agent] Extraction complete | line_items=%d",
-            len(bill_data.line_items),
-        )
-        return {"bill_data": bill_data, "extraction_methods": {"itemized_bill": "model"}}
-    except Exception as exc:
-        if isinstance(exc, ProviderTransientError): raise
-        logger.error("[Bill Agent] Extraction failed")
-        errors = state.errors.copy() if state.errors else []
-        errors.append("Bill extraction unavailable.")
-        return {"bill_data": local_bill, "extraction_methods": {"itemized_bill": "text"}, "errors": errors}
+    context, _ = text_context(state, pages)
+    return {
+        "bill_data": extract_bill_data_from_text(context),
+        "extraction_methods": {"itemized_bill": "text"},
+        "review_reasons": ["itemized_bill: extracted by text rules without a model"],
+        "errors": errors,
+    }
 
 
-def _extract_billing_chunks(state: ClaimState, assigned_pages: list[int]) -> dict[str, Any]:
+def _extract_billing_pages(state: ClaimState, pages: list[int]) -> tuple[dict[str, Any], list[str]]:
     merged: dict[str, Any] = {"line_items": [], "extra_fields": {}}
-    for pages in _chunk_pages(assigned_pages, BILL_CHUNK_SIZE):
-        logger.info("[Bill Agent] Extracting chunk pages %s", pages)
-        prompt = (
-            f"Claim ID: {state.claim_id}\n"
-            f"Pages: {pages}\n\n"
-            f"Extract billing data from only these pages. Keep line_items complete for this chunk."
-        )
-
-        if _should_use_text_only(state, pages):
-            user_prompt = f"{prompt}\n\nPage text:\n{_build_text_context(state, pages)}"
-            chunk_result = call_llm_json_text_only(BILL_SYSTEM, user_prompt, max_tokens=2048)
-        else:
-            _ensure_page_images(state, pages)
-            images = [state.page_images[p] for p in pages if p in state.page_images]
-            messages = build_vision_message(f"{prompt}\n\nPage text:\n{_build_text_context(state, pages)}", images)
-            chunk_result = call_llm_json(BILL_SYSTEM, messages, max_tokens=2048)
-
-        merged = _merge_bill_payloads(merged, chunk_result)
-
-    return merged
-
-
-def _chunk_pages(pages: list[int], size: int) -> list[list[int]]:
-    return [pages[index:index + size] for index in range(0, len(pages), size)]
-
-
-def _build_text_context(state: ClaimState, pages: list[int]) -> str:
-    parts = []
+    reasons: list[str] = []
     for page in pages:
-        text = (state.page_texts.get(page) or "").strip()
-        snippet = text[:TEXT_SNIPPET_LIMIT] if text else "(no extractable text)"
-        parts.append(f"Page {page}:\n{snippet}")
-    return "\n\n".join(parts)
-
-
-def _should_use_text_only(state: ClaimState, pages: list[int]) -> bool:
-    return all(len((state.page_texts.get(page) or "").strip()) >= TEXT_ONLY_MIN_CHARS for page in pages)
-
-
-def _ensure_page_images(state: ClaimState, pages: list[int]) -> None:
-    missing_pages = [page for page in pages if page not in state.page_images]
-    if missing_pages:
-        state.page_images.update(render_selected_pages_to_base64(state.pdf_bytes, missing_pages, dpi=120))
+        context, truncated = text_context(state, [page])
+        if truncated:
+            reasons.append(f"itemized_bill: page {page + 1} text exceeded the model context budget")
+        logger.info("[Bill Agent] Extracting page %d", page)
+        prompt = f"Claim ID: {state.claim_id}\nPage: {page}\n\nPage text:\n{context}"
+        merged = _merge_bill_payloads(merged, call_model(BILL_SYSTEM, prompt, state, [page], 2048))
+    return merged, reasons
 
 
 def _merge_bill_payloads(base: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
