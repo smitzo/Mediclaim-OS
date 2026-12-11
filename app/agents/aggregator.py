@@ -62,6 +62,8 @@ def aggregator(state: ClaimState) -> dict[str, Any]:
 
     if state.bill_data:
         extracted_data["itemized_bill"] = state.bill_data.model_dump(exclude_none=False, mode="json")
+    if state.billing_documents:
+        extracted_data["billing_documents"] = [doc.model_dump(exclude_none=False, mode="json") for doc in state.billing_documents]
 
     # -----------------------------------------------------------------------
     # Processing summary

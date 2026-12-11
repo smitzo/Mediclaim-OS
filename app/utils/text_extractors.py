@@ -10,6 +10,12 @@ from typing import Any
 from app.core.schemas import BillLineItem, DischargeSummaryData, IdentityData, ItemizedBillData
 
 
+# Western (243,200.25), Indian lakh (2,43,200.25) or ungrouped amounts.
+NUMBER = r"((?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3}|\d+)(?:\.\d{1,2})?)"
+# Label separator, then an optional currency marker, then the amount.
+AMOUNT = r"[:\s$]*(?:(?:inr|rs\.?|₹)\s*)?" + NUMBER
+
+
 def extract_identity_data_from_text(text: str) -> IdentityData:
     # These helpers are deterministic fallbacks for text-based PDFs.
     compact = _compact(text)
@@ -100,9 +106,9 @@ def extract_discharge_data_from_text(text: str) -> DischargeSummaryData:
 def extract_bill_data_from_text(text: str) -> ItemizedBillData:
     compact = _compact(text)
     line_items = _extract_bill_line_items(text)
-    total_amount = _search_number(compact, [r"(?:total amount|grand total|amount paid|total)[:\s$]*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"])
-    subtotal = _search_number(compact, [r"subtotal[:\s$]*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"])
-    tax = _search_number(compact, [r"tax[:\s$]*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"])
+    total_amount = _search_number(compact, [r"(?:total amount|grand total|amount paid|total)"+AMOUNT])
+    subtotal = _search_number(compact, [r"subtotal"+AMOUNT])
+    tax = _search_number(compact, [r"tax"+AMOUNT])
     return ItemizedBillData(
         currency=_search(compact, [r"\b(INR|USD|EUR|GBP|JPY|AED)\b"]),
         bill_number=_search(compact, [r"(?:bill number|invoice number|receipt number|bill no)[:\s]+([A-Za-z0-9\-\/]{3,})"]),
@@ -112,10 +118,10 @@ def extract_bill_data_from_text(text: str) -> ItemizedBillData:
         line_items=line_items,
         subtotal=subtotal,
         tax=tax,
-        discount=_search_number(compact, [r"discount[:\s$]*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"]),
-        insurance_payment=_search_number(compact, [r"(?:insurance payment|insurance paid|covered amount)[:\s$]*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"]),
+        discount=_search_number(compact, [r"discount"+AMOUNT]),
+        insurance_payment=_search_number(compact, [r"(?:insurance payment|insurance paid|covered amount)"+AMOUNT]),
         total_amount=total_amount if total_amount is not None else _sum_line_items(line_items),
-        patient_responsibility=_search_number(compact, [r"(?:patient responsibility|amount due|patient payable)[:\s$]*((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"]),
+        patient_responsibility=_search_number(compact, [r"(?:patient responsibility|amount due|patient payable)"+AMOUNT]),
         payment_method=_search(compact, [r"(?:payment method|paid by|mode of payment)[:\s]+([A-Za-z ]{3,})"]),
         extra_fields={"derived_fields": ["total_amount"]} if total_amount is None and line_items else {},
     )
@@ -124,7 +130,7 @@ def extract_bill_data_from_text(text: str) -> ItemizedBillData:
 def _extract_bill_line_items(text: str) -> list[BillLineItem]:
     lines = _lines(text)
     items: list[BillLineItem] = []
-    money_re = re.compile(r"(?<!\S)((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)$")
+    money_re = re.compile(r"(?<!\S)" + NUMBER + r"$")
     date_re = re.compile(r"(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})")
 
     for raw_line in lines:

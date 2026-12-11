@@ -510,8 +510,23 @@ The bill agent extracts:
 - tax
 - discount
 - insurance payment
+- advance paid
 - total amount
 - patient responsibility
+
+A claim usually holds several billing documents: the hospital's final bill
+(often over several pages), a pharmacy invoice and payment receipts. The bill
+agent extracts each page on its own and groups pages into documents: a page
+continues the previous document when it directly follows it, has the same
+document type, and repeats the bill number or prints none. Header fields take
+the first value in a document and totals the last, so a "carried forward" line
+on an early page cannot become the total. Every document is listed in
+`billing_documents` with its `source_pages`; the itemized bill with the
+largest total is the primary bill in `itemized_bill`. Investigation reports
+are routed to the bill agent but never produce charges, because their result
+values look like amounts. Each document is reconciled on its own: line items
+against subtotal, subtotal minus discount plus tax against the total, and the
+total against insurer payment plus advance plus patient balance.
 
 The agents use schema-oriented outputs defined in:
 

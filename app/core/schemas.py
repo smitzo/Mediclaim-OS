@@ -105,6 +105,9 @@ class BillLineItem(BaseModel):
 
 
 class ItemizedBillData(BaseModel):
+    document_type: Optional[str] = None
+    # 0-indexed, like page_classification.page_number
+    source_pages: list[int] = Field(default_factory=list)
     currency: Optional[str] = Field(default=None, pattern=r"^[A-Z]{3}$")
     bill_number: Optional[str] = None
     bill_date: Optional[str] = None
@@ -115,6 +118,7 @@ class ItemizedBillData(BaseModel):
     tax: Optional[Money] = None
     discount: Optional[Money] = None
     insurance_payment: Optional[Money] = None
+    advance_paid: Optional[Money] = None
     total_amount: Optional[Money] = None
     patient_responsibility: Optional[Money] = None
     payment_method: Optional[str] = None
@@ -146,6 +150,7 @@ class ClaimState(BaseModel):
     identity_data: Optional[IdentityData] = None
     discharge_data: Optional[DischargeSummaryData] = None
     bill_data: Optional[ItemizedBillData] = None
+    billing_documents: list[ItemizedBillData] = Field(default_factory=list)
     final_response: Optional["ClaimResponse"] = None
     extraction_methods: Annotated[dict[str, str], merge_methods] = Field(default_factory=dict)
 

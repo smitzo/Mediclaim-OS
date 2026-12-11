@@ -23,6 +23,7 @@ Return one JSON object with exactly these keys:
   (string or null each; [] if none)
 - extra_fields: object with at most 5 important values not covered above ({} if none)
 
+final_diagnosis is the diagnosis at discharge; a section headed just "Diagnosis" counts.
 hospital_name is the hospital's name from the letterhead, not its address or registration number.
 Copy dates exactly as printed. Do not add commentary or markdown."""
 

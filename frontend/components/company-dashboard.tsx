@@ -796,6 +796,9 @@ function ResultSummary({ result }: { result: ClaimResponse }) {
   const discharge = getRecord(result.extracted_data.discharge_summary);
   const bill = getRecord(result.extracted_data.itemized_bill);
   const lineItems = Array.isArray(bill.line_items) ? bill.line_items : [];
+  const billingDocuments = Array.isArray(result.extracted_data.billing_documents)
+    ? result.extracted_data.billing_documents.map(getRecord) : [];
+  const otherDocuments = billingDocuments.filter((doc) => doc.bill_number !== bill.bill_number || doc.total_amount !== bill.total_amount);
   const summary = result.processing_summary;
   const agents = Array.isArray(summary.agents_ran) ? summary.agents_ran.map(String) : [];
   const citationCount = getRecord(summary.field_citations);
@@ -828,6 +831,20 @@ function ResultSummary({ result }: { result: ClaimResponse }) {
           <SummaryRow label="Patient due" value={formatCurrency(bill.patient_responsibility, bill.currency)} />
           <SummaryRow label="Line items" value={String(lineItems.length)} />
         </dl>
+        {otherDocuments.length ? (
+          <div className="mt-4 border-t border-zinc-100 pt-3">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Other billing documents</h4>
+            <dl className="mt-2 space-y-2 text-sm">
+              {otherDocuments.map((doc, index) => (
+                <SummaryRow
+                  key={`${getString(doc.bill_number)}-${index}`}
+                  label={`${getString(doc.document_type).replaceAll("_", " ") || "document"} ${getString(doc.bill_number)}`.trim()}
+                  value={formatCurrency(doc.total_amount, doc.currency ?? bill.currency)}
+                />
+              ))}
+            </dl>
+          </div>
+        ) : null}
       </div>
       <div className="rounded-lg border border-zinc-200 p-4 lg:col-span-3">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">

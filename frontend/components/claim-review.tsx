@@ -2,9 +2,12 @@
 import { useState } from "react";
 import { ApiError, ClaimResponse, ClaimReview, ReviewStatus, getClaimReview, saveClaimReview } from "@/lib/api";
 
+// billing_documents is read-only context: the primary bill is corrected through itemized_bill.
+const NOT_EDITABLE = new Set(["extra_fields", "source_pages", "document_type", "billing_documents"]);
+
 function fields(value: unknown, path = ""): Array<[string, unknown]> {
   if (Array.isArray(value)) return value.flatMap((item, index) => fields(item, `${path}.${index}`));
-  if (value && typeof value === "object") return Object.entries(value).filter(([key]) => key !== "extra_fields").flatMap(([key, item]) => fields(item, path ? `${path}.${key}` : key));
+  if (value && typeof value === "object") return Object.entries(value).filter(([key]) => !NOT_EDITABLE.has(key)).flatMap(([key, item]) => fields(item, path ? `${path}.${key}` : key));
   return [[path, value]];
 }
 function merged(result: ClaimResponse, review: ClaimReview) {
