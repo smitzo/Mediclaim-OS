@@ -33,15 +33,20 @@ def test_real_graph_worker_api_and_review_without_external_calls(client, monkeyp
     assert len(result["extracted_data"]["itemized_bill"]["line_items"]) == 2
     assert result["processing_summary"]["provider_usage"]["calls"] == 0
     assert not result["validation_findings"], result["validation_findings"]
+    assert result["status"] == "needs_review", "text-rule results are never plain success"
+    assert client.get(f"/api/claims/{job}").json()["review_required"]
+    assert [item["job_id"] for item in client.get("/api/claims?review_required=true").json()] == [job]
     response = client.put(f"/api/claims/{job}/review", json={"expected_version": 0, "result_version": 1, "status": "approved"})
     assert response.status_code == 200, response.text
     assert response.json()["reviewer"] == "alpha"
+    assert not client.get(f"/api/claims/{job}").json()["review_required"]
+    assert client.get("/api/claims?review_required=true").json() == []
     assert client.get(f"/api/claims/{job}/document").content.startswith(b"%PDF")
 
 
 def test_conflicting_complete_documents_require_review():
     result = process_claim_pdf("Synthetic contradictory claim", synthetic_pdf(1))
-    assert result.status == "success"
+    assert result.status == "needs_review"
     assert result.processing_summary["quality"]["requires_review"]
     assert "patient_mismatch" in {finding.code for finding in result.validation_findings}
 

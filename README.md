@@ -75,6 +75,7 @@ Async output:
 
 - job metadata with a `job_id`
 - status transitions: `queued`, `processing`, `succeeded`, `partial`, `failed`
+- `review_required` on the job, and result status `needs_review`, when the run finished but validation, evidence or quality gaps need a human (cleared when a review decision is saved)
 - result JSON once processing is complete
 
 Synchronous output:

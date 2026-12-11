@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     max_batch_bytes: int = 200 * 1024 * 1024
     max_render_pixels: int = 20_000_000
     max_page_text_chars: int = 100_000
+    # Numeric dates: DMY (India default), MDY, or STRICT to flag dates readable both ways
+    date_order: str = "DMY"
     max_tenant_active_jobs: int = 20
     max_tenant_storage_bytes: int = 1024 * 1024 * 1024
     max_tenant_jobs_per_day: int = 1000

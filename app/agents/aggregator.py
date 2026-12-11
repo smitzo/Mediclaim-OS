@@ -88,7 +88,9 @@ def aggregator(state: ClaimState) -> dict[str, Any]:
     # -----------------------------------------------------------------------
     # Determine status
     # -----------------------------------------------------------------------
-    status = "success"
+    # success: ran cleanly and nothing needs a human; needs_review: ran, but validation or quality
+    # gaps remain; partial: a stage failed; failed: nothing usable.
+    status = "needs_review" if quality["requires_review"] else "success"
     if unique_errors:
         status = "partial" if extracted_data else "failed"
     elif state.segregator_output and all(

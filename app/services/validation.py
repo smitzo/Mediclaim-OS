@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import date
 from decimal import Decimal
 from pydantic import ValidationError
+from app.core.config import settings
 from app.core.money import money, TOLERANCE
 from app.core.schemas import ItemizedBillData, ValidationFinding
 from app.services.quality import REQUIRED, missing_fields
@@ -15,15 +16,24 @@ def normalize(value):
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", str(value)).casefold())
 
 
+MONTHS = {name: index for index, name in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
 def parse_date(value):
+    """Parse a printed date. Numeric day/month order follows DATE_ORDER (DMY by default; MDY; or
+    STRICT, which rejects dates where both readings are valid). A trailing time is ignored."""
     if not value: return None
-    value = str(value).strip()
+    value = re.sub(r"[\sT]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?$", "", str(value).strip(), flags=re.IGNORECASE)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value): return date.fromisoformat(value)
-    match = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", value)
+    named = re.fullmatch(r"(\d{1,2})[\s/-]+([A-Za-z]{3,9})\.?[\s/,-]+(\d{4})", value)
+    if named and named.group(2)[:3].lower() in MONTHS:
+        return date(int(named.group(3)), MONTHS[named.group(2)[:3].lower()], int(named.group(1)))
+    match = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", value)
     if match:
         first, second, year = map(int, match.groups())
-        if first > 12 and second <= 12: return date(year, second, first)
-        if second > 12 and first <= 12: return date(year, first, second)
+        order = settings.date_order.upper()
+        if first > 12 or (second <= 12 and order == "DMY"): return date(year, second, first)
+        if second > 12 or (first <= 12 and order == "MDY"): return date(year, first, second)
     raise ValueError("Date is ambiguous or unsupported.")
 
 

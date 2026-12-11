@@ -528,6 +528,20 @@ values look like amounts. Each document is reconciled on its own: line items
 against subtotal, subtotal minus discount plus tax against the total, and the
 total against insurer payment plus advance plus patient balance.
 
+Result status separates "ran" from "can be relied on": `success` means the run
+finished and nothing needs a human; `needs_review` means it finished but
+validation findings, unsupported values, missing required fields or review
+reasons (text-rule fallback, cut context, exhausted budget) remain; `partial`
+means a stage failed. The job keeps status `succeeded` for `needs_review`
+results and records `review_required`, because `jobs.status` has a fixed check
+constraint; saving a review decision clears the flag.
+
+Validation and evidence assume Indian documents by default: numeric dates are
+day-first (`DATE_ORDER=DMY`; `MDY` and `STRICT` are available), `DD-Mon-YYYY`
+and trailing times are understood, amounts match in western, lakh or ungrouped
+form, and Rs./₹ mean INR. Condensed prose is supported by token overlap
+(`token_overlap`), which never carries a character span.
+
 The agents use schema-oriented outputs defined in:
 
 ```text

@@ -14,6 +14,7 @@ export type ClaimJob = {
   file_size_bytes: number;
   retry_count?: number;
   error?: string | null;
+  review_required?: boolean;
   result_url?: string | null;
 };
 

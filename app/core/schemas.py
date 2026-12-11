@@ -5,7 +5,7 @@ Pydantic schemas for the claim processing pipeline.
 from __future__ import annotations
 import operator
 from typing import Annotated, Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from decimal import Decimal
 from app.core.money import Money
 
@@ -104,11 +104,24 @@ class BillLineItem(BaseModel):
     amount: Money
 
 
+CURRENCY_ALIASES = {"rs": "INR", "rs.": "INR", "₹": "INR", "rupee": "INR", "rupees": "INR", "inr": "INR"}
+
+
+def normalise_currency(value: Any) -> Optional[str]:
+    """Rs./₹ mean INR; other values must already be an ISO code, else the currency is unknown."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.casefold() in CURRENCY_ALIASES:
+        return CURRENCY_ALIASES[text.casefold()]
+    return text.upper() if len(text) == 3 and text.isalpha() else None
+
+
 class ItemizedBillData(BaseModel):
     document_type: Optional[str] = None
     # 0-indexed, like page_classification.page_number
     source_pages: list[int] = Field(default_factory=list)
-    currency: Optional[str] = Field(default=None, pattern=r"^[A-Z]{3}$")
+    currency: Annotated[Optional[str], BeforeValidator(normalise_currency)] = Field(default=None, pattern=r"^[A-Z]{3}$")
     bill_number: Optional[str] = None
     bill_date: Optional[str] = None
     hospital_name: Optional[str] = None
@@ -177,7 +190,8 @@ class FieldEvidence(BaseModel):
     span_start: int | None = None
     span_end: int | None = None
     method: Literal["text", "model", "derived", "unknown"] = "unknown"
-    verification: Literal["text_match", "missing_evidence", "missing_value", "derived"]
+    # token_overlap: condensed prose whose words appear on the page; it has no character span
+    verification: Literal["text_match", "token_overlap", "missing_evidence", "missing_value", "derived"]
     confidence: float | None = None
 
 
@@ -220,6 +234,8 @@ class ClaimJob(BaseModel):
     processing_generation: int = 0
     next_attempt_at: float = 0
     error: Optional[str] = None
+    # The latest result needs a human before it can be relied on (set at completion, cleared by review)
+    review_required: bool = False
     result_url: Optional[str] = None
 
 

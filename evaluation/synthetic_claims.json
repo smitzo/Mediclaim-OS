@@ -21,7 +21,7 @@
         {"type": "itemized_bill", "text": "ITEMIZED BILL\nBill Number: BILL-002\nPatient Name: Synthetic Beta\nCurrency: INR\nConsultation 0.10\nConsultation 0.10\nTotal Amount: 1.00"}
       ],
       "expected_fields": {"identity.patient_name": "Synthetic Alpha", "itemized_bill.patient_name": "Synthetic Beta", "itemized_bill.total_amount": "1.00"},
-      "expected_findings": ["patient_mismatch", "ambiguous_date", "duplicate_charge", "total_mismatch"]
+      "expected_findings": ["patient_mismatch", "date_order", "duplicate_charge", "total_mismatch"]
     },
     {
       "id": "missing-pages",

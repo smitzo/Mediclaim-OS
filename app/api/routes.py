@@ -235,6 +235,7 @@ async def list_claim_jobs(
     offset: int = 0,
     status: JobStatus | None = None,
     q: str | None = None,
+    review_required: bool | None = None,
     session: AuthSession = Depends(_current_session),
 ) -> list[ClaimJob]:
     bounded_limit = max(1, min(limit, 500))
@@ -245,6 +246,7 @@ async def list_claim_jobs(
         status=status,
         query=q,
         offset=bounded_offset,
+        review_required=review_required,
     )
 
 

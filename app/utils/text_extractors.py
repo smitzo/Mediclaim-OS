@@ -110,7 +110,7 @@ def extract_bill_data_from_text(text: str) -> ItemizedBillData:
     subtotal = _search_number(compact, [r"subtotal"+AMOUNT])
     tax = _search_number(compact, [r"tax"+AMOUNT])
     return ItemizedBillData(
-        currency=_search(compact, [r"\b(INR|USD|EUR|GBP|JPY|AED)\b"]),
+        currency=_search(compact, [r"\b(INR|USD|EUR|GBP|JPY|AED)\b", r"(?<!\w)(Rs\.?|₹)\s*\d"]),
         bill_number=_search(compact, [r"(?:bill number|invoice number|receipt number|bill no)[:\s]+([A-Za-z0-9\-\/]{3,})"]),
         bill_date=_search(compact, [r"(?:bill date|invoice date|receipt date|date)[:\s]+([A-Za-z0-9,/\- ]{4,})"]),
         hospital_name=_search(compact, [r"(?:hospital name|hospital|medical center|clinic)[:\s]+([A-Za-z0-9 &.\-]{3,})"]),

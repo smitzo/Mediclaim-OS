@@ -30,7 +30,8 @@ const statusStyles: Record<string, string> = {
   processing: "bg-blue-50 text-blue-700 ring-blue-200",
   succeeded: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   partial: "bg-amber-50 text-amber-700 ring-amber-200",
-  failed: "bg-rose-50 text-rose-700 ring-rose-200"
+  failed: "bg-rose-50 text-rose-700 ring-rose-200",
+  needs_review: "bg-amber-50 text-amber-800 ring-amber-300"
 };
 
 const statusLabels: Record<string, string> = {
@@ -38,14 +39,20 @@ const statusLabels: Record<string, string> = {
   processing: "Processing",
   succeeded: "Succeeded",
   partial: "Partial",
-  failed: "Failed"
+  failed: "Failed",
+  needs_review: "Needs review"
 };
 
-type JobFilter = "all" | JobStatus;
+// A succeeded job whose result still needs a human is shown as "Needs review".
+function displayStatus(job: ClaimJob): string {
+  return job.status === "succeeded" && job.review_required ? "needs_review" : job.status;
+}
+
+type JobFilter = "all" | JobStatus | "needs_review";
 type ResultView = "summary" | "json";
 type AuthMode = "signin" | "register";
 
-const jobFilters: JobFilter[] = ["all", "queued", "processing", "succeeded", "partial", "failed"];
+const jobFilters: JobFilter[] = ["all", "queued", "processing", "needs_review", "succeeded", "partial", "failed"];
 const reviewStatuses: ReviewStatus[] = ["needs_review", "approved", "corrected", "rejected"];
 const pageSize = 10;
 
@@ -98,7 +105,7 @@ export default function CompanyDashboard() {
   const filteredJobs = useMemo(() => {
     const normalizedSearch = jobSearch.trim().toLowerCase();
     return jobs.filter((job) => {
-      const matchesStatus = jobFilter === "all" || job.status === jobFilter;
+      const matchesStatus = jobFilter === "all" || displayStatus(job) === jobFilter;
       const matchesSearch = !normalizedSearch || `${job.claim_id} ${job.filename}`.toLowerCase().includes(normalizedSearch);
       return matchesStatus && matchesSearch;
     });
@@ -332,7 +339,7 @@ export default function CompanyDashboard() {
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-7 px-5 py-8 lg:px-8">
         <header className="border-b border-zinc-200 pb-6">
           <div className="max-w-3xl">
-            <Link href="/demo" className="text-sm font-medium text-blue-700 hover:underline">Mediclaim OS · Public demo</Link>
+            <Link href="/demo" className="text-sm font-medium text-blue-700 hover:underline">Mediclaim OS · Workspace</Link>
             <h1 className="mt-1 text-3xl font-semibold tracking-normal text-zinc-950">Document Processor</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-600">
               Upload claim PDFs in batches, let the distributed worker process them, and inspect structured extraction results as jobs finish.
@@ -502,11 +509,11 @@ export default function CompanyDashboard() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
+              <table className="w-full min-w-[640px] text-left text-sm">
                 <thead className="bg-zinc-50 text-xs uppercase text-zinc-500">
                   <tr>
                     <th className="px-5 py-3 font-semibold">Claim</th>
-                    <th className="px-5 py-3 font-semibold">File</th>
+                    <th className="hidden px-5 py-3 font-semibold 2xl:table-cell">File</th>
                     <th className="px-5 py-3 font-semibold">Pages</th>
                     <th className="px-5 py-3 font-semibold">Status</th>
                     <th className="px-5 py-3 font-semibold">Updated</th>
@@ -517,14 +524,14 @@ export default function CompanyDashboard() {
                   {visibleJobs.map((job) => (
                     <tr key={job.job_id} className={selectedJob?.job_id === job.job_id ? "bg-blue-50/60" : "hover:bg-zinc-50"}>
                       <td className="px-5 py-3 font-medium text-zinc-950">{job.claim_id}</td>
-                      <td className="max-w-64 truncate px-5 py-3 text-zinc-600">{job.filename}</td>
+                      <td className="hidden max-w-64 truncate px-5 py-3 text-zinc-600 2xl:table-cell">{job.filename}</td>
                       <td className="px-5 py-3 text-zinc-600">{job.page_count}</td>
                       <td className="px-5 py-3">
-                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${statusStyles[job.status]}`}>
-                          {statusLabels[job.status] ?? job.status}
+                        <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${statusStyles[displayStatus(job)]}`}>
+                          {statusLabels[displayStatus(job)] ?? job.status}
                         </span>
                       </td>
-                      <td className="px-5 py-3 text-zinc-600">{formatDate(job.updated_at)}</td>
+                      <td className="whitespace-nowrap px-5 py-3 text-zinc-600">{formatDate(job.updated_at)}</td>
                       <td className="px-5 py-3">
                         <div className="flex gap-2">
                           <button
@@ -590,7 +597,7 @@ export default function CompanyDashboard() {
             <div>
               <h2 className="text-base font-semibold text-zinc-950">Result inspector</h2>
               <p className="text-sm text-zinc-500">
-                {selectedJob ? `${selectedJob.claim_id} - ${statusLabels[selectedJob.status] ?? selectedJob.status}` : "Select a completed or partial job to view extracted JSON."}
+                {selectedJob ? `${selectedJob.claim_id} - ${statusLabels[displayStatus(selectedJob)] ?? selectedJob.status}` : "Select a completed or partial job to view extracted JSON."}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -802,6 +809,13 @@ function ResultSummary({ result }: { result: ClaimResponse }) {
   const summary = result.processing_summary;
   const agents = Array.isArray(summary.agents_ran) ? summary.agents_ran.map(String) : [];
   const citationCount = getRecord(summary.field_citations);
+  const quality = getRecord(summary.quality);
+  const reviewReasons = [
+    ...(Array.isArray(quality.review_reasons) ? quality.review_reasons.map(String) : []),
+    ...(Array.isArray(quality.missing_required_fields) && quality.missing_required_fields.length
+      ? [`Missing required fields: ${quality.missing_required_fields.map(String).join(", ")}`] : []),
+    ...((result.validation_findings || []).length ? [`${(result.validation_findings || []).length} validation finding(s) to resolve in the review below`] : [])
+  ];
 
   return (
     <div className="mt-5 grid gap-4 lg:grid-cols-3">
@@ -873,6 +887,14 @@ function ResultSummary({ result }: { result: ClaimResponse }) {
         {result.errors.length ? (
           <div className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             {result.errors.join(" ")}
+          </div>
+        ) : null}
+        {result.status === "needs_review" && reviewReasons.length ? (
+          <div className="mt-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <p className="font-semibold">Needs review</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {reviewReasons.map((reason) => <li key={reason}>{reason}</li>)}
+            </ul>
           </div>
         ) : null}
       </div>

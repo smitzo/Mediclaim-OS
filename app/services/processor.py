@@ -24,6 +24,8 @@ def process_claim_pdf(claim_id: str, pdf_bytes: bytes) -> ClaimResponse:
         response.processing_summary["provider_usage"] = budget.snapshot()
         if budget.exhausted:
             response.processing_summary["quality"]["requires_review"] = True
+            if response.status == "success":
+                response.status = "needs_review"
         return response
 
     errors = state_dict.get("errors", [])
