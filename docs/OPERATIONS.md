@@ -20,24 +20,7 @@ claimed.
 
 ## Reproducible local startup
 
-Use Python 3.12 and Node 22 or newer. Install backend dependencies from
-`requirements-dev.lock` with `pip install --require-hashes -r requirements-dev.lock`.
-Use `npm ci` in `frontend/`. Run frontend and API on the same hostname, e.g.
-`http://localhost:3000` and `http://localhost:8000`; cookies are site scoped.
-`NEXT_PUBLIC_API_BASE_URL` must match the API hostname.
-
-Copy `.env.example` to `.env`, choose a unique `POSTGRES_PASSWORD`, and run
-`docker compose up --build`. Compose migrates PostgreSQL before starting API,
-worker and outbox dispatcher. Redis and PostgreSQL have no host port mappings.
-The worker uses a memory/CPU limit; adjust only after the supported-load benchmark.
-The dispatcher runs independently of the broker and reconciles expired leases.
-
-For a single-process development installation, SQLite and private local files are
-created under `DATA_DIR`. Start Redis, `uvicorn main:app`, the Celery worker, and
-`python scripts/dispatch_outbox.py` separately. Run `alembic upgrade head` with
-`DATABASE_URL` set when using PostgreSQL. Development schema creation does not
-substitute for a production migration. Keep the same database and document
-configuration across API, worker, dispatcher, and administrative commands.
+The [local command reference](../COMMANDS.md) includes setup, service startup, health checks, API examples and tests. Keep the same database and document configuration across API, worker, dispatcher and administrative commands. Compose runs the migrations before starting those services. Native development defaults to SQLite under `DATA_DIR`.
 
 ## Authentication and API changes
 
@@ -74,15 +57,18 @@ in production. Set `NEXT_PUBLIC_DEMO_ENABLED=true` only for a development demo U
 ## Result and review contract
 
 Money uses finite decimal strings, two fractional places, `ROUND_HALF_UP`, and a
-0.01 reconciliation tolerance. Quantity uses Decimal. Currency must be an
-explicit three-letter source code; an absent currency remains null. Retain
-source values and unambiguous dates; ambiguous dates produce findings.
+0.01 reconciliation tolerance. Each billing document is reconciled independently.
+The primary bill also appears in `itemized_bill`. Currency accepts a three-letter
+code or the INR markers Rs./₹. An absent currency remains null. Numeric dates use
+`DATE_ORDER=DMY` by default. Use `MDY` for month-first sources or `STRICT` to
+flag dates with two valid readings.
 
-Execution status, validation findings, and human review decision are independent.
-Source evidence records an exact literal span on a routed page or an explicit
-missing/derived state. A literal match does not prove semantic correctness.
-`confidence` stays null until calibration is available. Historical imported
-results are preserved rather than silently rewritten.
+A completed extraction can return `needs_review` while its job is `succeeded`.
+Inspect `validation_findings` and `processing_summary.quality` for details. The
+job list supports `review_required=true`. A saved approval, rejection or correction
+clears the flag. Reopening the review sets it again. Evidence can contain an exact
+text span, a page-only token-overlap match for prose, or a missing or derived state.
+Field confidence stays null pending calibration. See the [result walkthrough](understanding.md).
 
 Review writes require `expected_version` and `result_version`. A stale write
 returns 409. Corrections remain separate from the original result and are checked
@@ -125,7 +111,7 @@ that ownership and atomically commits a versioned result with terminal state.
 The dispatcher requeues expired leases, with bounded attempts, jitter and a
 deadline. A stale worker cannot commit. Provider billing is not exactly once.
 Provider 429/5xx responses are retried inside the call (`PROVIDER_RETRY_ATTEMPTS`,
-honouring `Retry-After`, at most 30 s per wait) before the attempt fails and the
+using numeric OpenAI `Retry-After` when supplied, with a capped base delay and jitter) before the attempt fails and the
 job-level retry applies. The per-claim provider budget is the configured base plus
 one call and 2,048 output tokens per page.
 
