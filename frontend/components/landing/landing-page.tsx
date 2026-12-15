@@ -101,10 +101,10 @@ export function LandingPage() {
               <p className="landing-rise inline-flex items-center gap-2 rounded-full border border-[#c9bbff]/25 bg-[#c9bbff]/10 px-3 py-1.5 text-xs font-semibold text-[#d9d0ff]">
                 <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#c9bbff] shadow-[0_0_10px_#c9bbff]" /> Document AI for medical insurance claims
               </p>
-              <h1 id="hero-heading" className="landing-rise mt-7 text-[44px] font-semibold leading-[1.02] tracking-[-0.045em] sm:text-6xl lg:text-[72px] xl:text-[80px] 2xl:text-[88px]" style={{ animationDelay: "80ms" }}>
-                Claim PDFs in.<br />
-                <span className="text-[#c9bbff]">Validated JSON</span><br />
-                out.
+              <h1 id="hero-heading" className="landing-rise mt-7 text-[length:clamp(34px,9.4vw,60px)] font-semibold leading-[1.02] tracking-[-0.045em] lg:text-[length:clamp(44px,calc(4.8vw_-_4px),62px)] 2xl:text-[66px]" style={{ animationDelay: "80ms" }}>
+                Stop retyping claims.<br />
+                <span className="text-[#c9bbff]">Start reviewing</span><br />
+                them.
               </h1>
               <p className="landing-rise mt-7 max-w-[560px] text-base leading-7 text-white/72 sm:text-lg sm:leading-8" style={{ animationDelay: "160ms" }}>
                 Mediclaim OS classifies every page of a medical claim, sends each page only to the agent that needs it, and returns one validated record: patient, discharge summary and itemised bill.

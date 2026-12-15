@@ -4,7 +4,7 @@ test("landing page presents the product and leads into the demo", async ({ page 
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Claim PDFs in\.\s*Validated JSON\s*out\./);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Stop retyping claims\.\s*Start reviewing\s*them\./);
   const preview = page.getByRole("img", { name: /Product preview/ });
   await expect(preview).toBeVisible();
   await expect(page.getByText("₹48,500").first()).toBeVisible();
