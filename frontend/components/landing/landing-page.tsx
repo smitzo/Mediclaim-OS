@@ -3,6 +3,7 @@ import { ArrowRight, Check, GitFork, Layers3, Play, ReceiptIndianRupee, ShieldCh
 import fixture from "@/public/demo/sample-claim.json";
 import { formatDemoDate, formatInr } from "@/lib/demo-format";
 import { ClaimMock } from "./claim-mock";
+import { IntroVideo } from "./intro-video";
 
 const { identity, discharge_summary: discharge, itemized_bill: bill } = fixture.result.extracted_data;
 
@@ -130,6 +131,26 @@ export function LandingPage() {
             <div className="mx-auto flex max-w-[1360px] flex-wrap items-center gap-x-8 gap-y-2 px-5 py-5 text-xs text-white/50 sm:px-8 lg:px-12 2xl:max-w-[1440px]">
               <span className="font-semibold uppercase tracking-[0.2em] text-white/60">Built on</span>
               {stack.map((item) => <span key={item}>{item}</span>)}
+            </div>
+          </div>
+        </section>
+
+        <section id="tour" aria-labelledby="tour-heading" className="scroll-mt-6 px-5 pt-20 sm:px-8 lg:px-12 lg:pt-24">
+          <div className="mx-auto max-w-[1264px]">
+            <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
+              <div className="max-w-2xl">
+                <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#5b45c4]">Product tour</p>
+                <h2 id="tour-heading" className="mt-4 text-3xl font-semibold tracking-[-0.035em] sm:text-4xl">From claim PDF to JSON in 20 seconds.</h2>
+                <p id="intro-video-description" className="mt-4 leading-7 text-slate-600">The demo runs the fictional sample claim: each page is classified and routed to its agent, the itemised bill reconciles to ₹48,500 and the claim JSON is ready to export. It plays muted; unmute for the soundtrack.</p>
+              </div>
+              <Link href="/demo" className="inline-flex shrink-0 items-center gap-2 self-start whitespace-nowrap rounded text-sm font-semibold text-[#4b36b0] hover:underline md:self-auto">
+                Try it yourself <ArrowRight aria-hidden="true" className="h-4 w-4" />
+              </Link>
+            </div>
+            <div className="mt-10 overflow-hidden rounded-3xl border border-[#0d1330] bg-[#0d1330] p-1.5 shadow-[0_30px_80px_rgba(13,19,48,0.22)] sm:p-2">
+              <div className="overflow-hidden rounded-[18px]">
+                <IntroVideo />
+              </div>
             </div>
           </div>
         </section>
