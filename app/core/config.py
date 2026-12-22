@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def use_psycopg(cls, value: str) -> str:
-        """Accept the URL as hosts print it (Neon, Render): postgres:// or postgresql://."""
+        """Accept the URL as database hosts print it: postgres:// or postgresql://."""
         value = value.strip()
         for prefix in ("postgres://", "postgresql://"):
             if value.startswith(prefix):

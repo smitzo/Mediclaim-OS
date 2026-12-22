@@ -13,4 +13,5 @@ artifacts
 frontend
 openspec
 docs
+deploy
 tests

@@ -42,7 +42,7 @@ def test_embedded_dispatcher_keeps_running_after_an_error_and_stops(monkeypatch)
 def test_api_runs_the_dispatcher_only_when_embedded(monkeypatch):
     from fastapi.testclient import TestClient
 
-    import main
+    from app import main
 
     started = []
 

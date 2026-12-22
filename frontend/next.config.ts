@@ -4,6 +4,11 @@ const apiOrigin = (() => {
   // "/" means the API is served from this site's own origin.
   try { return new URL(process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").origin; } catch { return ""; }
 })();
+const proxyTarget = process.env.API_PROXY_TARGET?.trim().replace(/\/+$/, "");
+// Without this check a hosted build would succeed and every API call would answer 404.
+if (process.env.NEXT_PUBLIC_API_BASE_URL === "/" && process.env.VERCEL && !proxyTarget) {
+  throw new Error("Set API_PROXY_TARGET to the backend origin when NEXT_PUBLIC_API_BASE_URL is \"/\".");
+}
 const development = process.env.NODE_ENV === "development";
 
 // Next.js writes inline scripts into prerendered pages, so scripts allow 'unsafe-inline'.
@@ -26,6 +31,9 @@ const contentSecurityPolicy = [
 const nextConfig: NextConfig = {
   typedRoutes: true,
   poweredByHeader: false,
+  async rewrites() {
+    return proxyTarget ? [{ source: "/api/:path*", destination: `${proxyTarget}/api/:path*` }] : [];
+  },
   async headers() {
     return [{
       source: "/:path*",

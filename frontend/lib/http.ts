@@ -1,4 +1,4 @@
-// "/" means this site's own origin: the host proxies /api to the backend (vercel.json).
+// "/" means this site's own origin: the host proxies /api to the backend (API_PROXY_TARGET).
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
 const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
 let csrfToken = "";

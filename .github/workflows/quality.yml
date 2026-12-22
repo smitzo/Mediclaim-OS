@@ -18,8 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', cache: pip}
-      - run: pip install --require-hashes -r requirements-dev.lock
-      - run: python -m compileall -q app scripts main.py
+      - run: pip install --require-hashes -r requirements/dev.lock
+      - run: python -m compileall -q app scripts
       - run: pytest -q
       - run: python scripts/evaluate_quality.py
       - run: python scripts/check_showcase.py
@@ -69,6 +69,6 @@ jobs:
       # orjson has no fixed release for these four advisories. It is installed by LangGraph and
       # LangSmith; claim processing does not call it. Remove the exceptions when a fix ships.
       - run: >-
-          pip-audit -r requirements.lock --disable-pip
+          pip-audit -r requirements/base.lock --disable-pip
           --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406

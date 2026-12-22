@@ -58,4 +58,4 @@ The parallel specialists share a claim-level reservation budget. For a PDF with 
 
 The worker writes extraction versions. A human review refers to a specific result version and has a separate review version. The client submits both when it saves. If another reviewer saved first, or a new extraction superseded that result, the API returns HTTP 409 so the reviewer can reload. Corrections are schema-checked, validation runs again, and approval requires resolving blocking findings and acknowledging remaining warnings or errors with notes. The server records the authenticated reviewer and the decision in the audit history. See the [correction and approval rules](../app/services/review.py).
 
-For a concrete trace of page routing, per-document billing, evidence and status, read [How a claim becomes a reviewed result](understanding.md). For local startup, inspection and tests, use the [command reference](../COMMANDS.md).
+For a concrete trace of page routing, per-document billing, evidence and status, read [How a claim becomes a reviewed result](understanding.md). For local startup, inspection and tests, use the [development guide](development.md).

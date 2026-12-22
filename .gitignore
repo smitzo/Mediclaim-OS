@@ -1,25 +1,23 @@
-env
-__pycache__
+# Secrets and local settings
 .env
-.venv
+
+# Local data, generated fixtures and backups
 data/
+artifacts/
+private-backups/
+
+# Hosting notes and configuration stay on this machine
+deploy/
+render.yaml
+.vercel/
+
+# Python and Node
+env/
+.venv/
 node_modules/
 .next/
-dist/
-*.pyc
-*.tsbuildinfo
-
-.pytest_cache/
-artifacts/
 frontend/test-results/
 frontend/playwright-report/
-
-# Local planning and generated review artifacts
-openspec/
-VERCEL.md
-DEMO_SHOWCASE.md
-VALIDATION.md
-docs/images/demo-showcase-*
 
 # BEGIN shared local-artifact rules
 openspec/

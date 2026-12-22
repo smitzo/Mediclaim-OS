@@ -1,4 +1,4 @@
-# Local commands
+# Development
 
 Run each Bash block from the **repository root**, including in new terminals. For the public demo, start with the frontend. For real uploads, run the frontend plus **one** backend option below. The API uses port 8000 and the frontend uses port 3000.
 
@@ -11,7 +11,7 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open [the public demo](http://localhost:3000/demo), click **Show extracted values**. The PDF, page previews and matching JSON ship with the frontend. To upload a different PDF, open [the workspace](http://localhost:3000/workspace) after starting a backend and register a local company account. Use `localhost` for both services so the browser sends the session cookies correctly. The frontend defaults to `http://localhost:8000`. For a custom API address, set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and restart Next.js.
+Open [the public demo](http://localhost:3000/demo) and click **Show extracted values**. The PDF, page previews and matching JSON ship with the frontend. To upload a different PDF, open [the workspace](http://localhost:3000/workspace) after starting a backend and register a local company account. Use `localhost` for both services so the browser sends the session cookies correctly. The frontend defaults to `http://localhost:8000`. For a custom API address, set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and restart Next.js.
 
 ## Option A — run the backend with Docker Compose
 
@@ -59,7 +59,7 @@ Install Python 3.12 and use the development lockfile to include pytest and the f
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install --require-hashes -r requirements-dev.lock
+.venv/bin/python -m pip install --require-hashes -r requirements/dev.lock
 ```
 
 With the development defaults, the API creates SQLite records and private PDF storage under `data/`. A root `.env` is optional. If one exists, use `APP_ENV=development`, `DOCUMENT_STORE=local`, a blank `DATABASE_URL` for SQLite, and blank provider keys for offline processing. Keep the same settings and working directory for all three Python processes.
@@ -73,7 +73,7 @@ docker run --rm -p 127.0.0.1:6379:6379 redis:7-alpine
 **Terminal 2, API**
 
 ```bash
-.venv/bin/uvicorn main:app --reload --host 127.0.0.1 --port 8000
+.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 **Terminal 3, worker**
@@ -95,7 +95,7 @@ Stop foreground processes with Ctrl-C. The synchronous `POST /api/process` path 
 For the native backend, these two commands run the API and frontend on 8020 and 3020. Run them in separate terminals, alongside the same Redis, worker and dispatcher. Open [the alternate workspace](http://localhost:3020/workspace) and use port 8020 in the API checks below.
 
 ```bash
-ALLOWED_ORIGINS=http://localhost:3020 .venv/bin/uvicorn main:app --reload --host 127.0.0.1 --port 8020
+ALLOWED_ORIGINS=http://localhost:3020 .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8020
 ```
 
 ```bash
@@ -160,7 +160,7 @@ PY
 Use the Python setup from Option B. The ordinary suite uses local fixtures and provider stubs. The PostgreSQL-specific test skips unless you supply a dedicated test database.
 
 ```bash
-.venv/bin/python -m compileall -q app scripts main.py
+.venv/bin/python -m compileall -q app scripts
 APP_ENV=development DATABASE_URL='' DOCUMENT_STORE=local .venv/bin/python -m pytest -q
 .venv/bin/python scripts/check_showcase.py
 .venv/bin/python scripts/check_secrets.py
@@ -209,12 +209,6 @@ Read the field and page scores alongside the count of silent wrong answers. The 
 ```bash
 .venv/bin/python scripts/evaluate_realistic.py artifacts/realistic \
   --min-field-accuracy 0.9 --output artifacts/realistic/model-report.json
-```
-
-The optional older sample-layout check requires Poppler's `pdfinfo` and the local 18-page `data/sample_data.pdf`. That source PDF is absent from a fresh clone. The realistic generator and showcase check above use repository inputs.
-
-```bash
-.venv/bin/python scripts/evaluate_sample_dataset.py
 ```
 
 ## Run the frontend tests
