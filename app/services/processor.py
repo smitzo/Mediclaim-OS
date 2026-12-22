@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from langsmith import tracing_context
+
 from app.core.graph import claim_graph
 from app.services.provider_budget import budget_scope
 from app.core.schemas import ClaimResponse, ClaimState
@@ -17,7 +19,9 @@ def process_claim_pdf(claim_id: str, pdf_bytes: bytes) -> ClaimResponse:
     """Run the LangGraph pipeline and return a stable API response."""
     initial_state = ClaimState(claim_id=claim_id, pdf_bytes=pdf_bytes)
     with budget_scope(pages=get_page_count(pdf_bytes)) as budget:
-        final_state = claim_graph.invoke(initial_state)
+        # LangSmith tracing would send claim contents to a third party; an environment variable must not enable it.
+        with tracing_context(enabled=False):
+            final_state = claim_graph.invoke(initial_state)
     state_dict = _state_to_dict(final_state)
 
     response: ClaimResponse | None = state_dict.get("final_response") or state_dict.get("_response")

@@ -21,3 +21,25 @@ def test_claim_identifier_absent_from_stage_logs(caplog):
     caplog.set_level(logging.INFO)
     id_agent(ClaimState(claim_id="SyntheticSensitiveClaimID", segregator_output=SegregatorOutput()))
     assert "SyntheticSensitiveClaimID" not in caplog.text
+
+
+def test_claims_are_never_traced_to_a_third_party(monkeypatch):
+    from types import SimpleNamespace
+    from langsmith.utils import get_env_var, tracing_is_enabled
+    from app.core.schemas import ClaimResponse
+    from app.services import processor
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    get_env_var.cache_clear()
+    seen = []
+    def invoke(_):
+        seen.append(tracing_is_enabled())
+        return {"final_response": ClaimResponse(claim_id="x", status="success")}
+    monkeypatch.setattr(processor, "claim_graph", SimpleNamespace(invoke=invoke))
+    monkeypatch.setattr(processor, "get_page_count", lambda _: 1)
+    try:
+        assert tracing_is_enabled(), "the environment asks for tracing"
+        processor.process_claim_pdf("x", b"")
+    finally:
+        monkeypatch.undo()
+        get_env_var.cache_clear()
+    assert seen == [False]
