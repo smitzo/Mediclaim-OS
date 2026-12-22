@@ -37,10 +37,11 @@ The evaluation uses fictional claims with labelled ground truth. Customer accept
 
 ## Deploy a free demo
 
-`render.yaml` runs the API, one Celery worker and the outbox dispatcher (a thread of the API) in one free Render web service, started by `scripts/render_start.sh`. It is a demo: SQLite, accounts and uploaded PDFs live on the container's temporary disk and are cleared whenever the service restarts or sleeps. Uploads are capped at 4 MB.
+`render.yaml` runs the API, one Celery worker and the outbox dispatcher (a thread of the API) in one free Render web service, started by `scripts/render_start.sh`. It is a demo: SQLite, accounts and uploaded PDFs live on the container's temporary disk and are cleared whenever the service restarts or sleeps. Uploads are capped at 4 MB, and Vercel ends proxied requests after 120 seconds, so use the queued workspace upload rather than the synchronous `/api/process` call.
 
 1. **Queue:** reuse an existing Render Key Value in the same workspace and region (Singapore). Copy its *internal* URL and give this app database numbers no other app on it uses, e.g. `redis://red-xxxx:6379/2` for `CELERY_BROKER_URL` and `/3` for `CELERY_RESULT_BACKEND`. Two Celery apps on one database number take each other's tasks.
 2. **Render:** *New → Blueprint*, select this repository, and enter the two queue URLs, `OPENAI_API_KEY` and `ALLOWED_ORIGINS` (the Vercel site origin, e.g. `https://mediclaim-os.vercel.app`; sign-in and uploads from any other origin are refused).
 3. **Check:** `curl https://mediclaim-os-api.onrender.com/health/ready` reports `database`, `broker` and `documents` as `ok`.
+4. **Vercel:** import the repository with root directory `frontend`. `frontend/vercel.json` proxies `/api` to the Render service, so the session cookie stays on the site's own origin; if Render assigned a different hostname, update that rewrite. Set `NEXT_PUBLIC_API_BASE_URL=/`, `NEXT_PUBLIC_DEMO_ENABLED=true` and `NEXT_PUBLIC_HOSTED_DEMO=true` (the free-hosting notice), then deploy and sign in with `demo` / `demo`.
 
 Optional: set `DATABASE_URL` to a PostgreSQL URL (`postgresql+psycopg://…`) to keep accounts and results across restarts; the start script migrates it first. PDFs still stay on the temporary disk unless `DOCUMENT_STORE=s3` is configured.

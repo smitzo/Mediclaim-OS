@@ -1,4 +1,5 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+// "/" means this site's own origin: the host proxies /api to the backend (vercel.json).
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
 let csrfToken = "";
 
 export function setCsrfToken(token: string) {

@@ -764,7 +764,7 @@ function AuthScreen({
           Exploring Mediclaim OS? <Link href="/demo" className="font-medium text-blue-700 underline underline-offset-4">Try the public demo</Link>
         </p>
         {process.env.NEXT_PUBLIC_DEMO_ENABLED === "true" ? <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
-          Local demo: use username <span className="font-semibold">demo</span> and password <span className="font-semibold">demo</span> when demo access is enabled on the server.
+          Demo access: use username <span className="font-semibold">demo</span> and password <span className="font-semibold">demo</span> when demo access is enabled on the server.
         </div> : null}
       </section>
     </main>

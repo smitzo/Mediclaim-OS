@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { HostedDemoNotice } from "@/components/hosted-demo-notice";
 import "./tailwind.css";
 
 const inter = localFont({
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={inter.variable}>
-      <body className="font-sans antialiased">{children}</body>
+      <body className="font-sans antialiased"><HostedDemoNotice />{children}</body>
     </html>
   );
 }

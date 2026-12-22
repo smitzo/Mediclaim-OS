@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ApiError, ClaimResponse, ClaimReview, ReviewStatus, getClaimReview, saveClaimReview } from "@/lib/api";
+import { API_BASE_URL } from "@/lib/http";
 
 // billing_documents is read-only context: the primary bill is corrected through itemized_bill.
 const NOT_EDITABLE = new Set(["extra_fields", "source_pages", "document_type", "billing_documents"]);
@@ -25,7 +26,7 @@ export function ClaimReviewPanel({ jobId, result, review, canReview, onSaved }: 
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const findings = current.validation_findings?.length ? current.validation_findings : result.validation_findings || [];
-  const api = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+  const api = API_BASE_URL;
   function change(path: string, value: string) {
     setDraft((previous) => {
       const next = structuredClone(previous);
