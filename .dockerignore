@@ -10,3 +10,7 @@ frontend/node_modules
 frontend/.next
 frontend/.env.local
 artifacts
+frontend
+openspec
+docs
+tests

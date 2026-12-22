@@ -28,6 +28,7 @@ def test_dispatch_once_reconciles_then_publishes(monkeypatch):
 def test_embedded_dispatcher_keeps_running_after_an_error_and_stops(monkeypatch):
     calls = []
     _record(monkeypatch, calls, fail_first=True)
+    monkeypatch.setattr(dispatcher.settings, "dispatch_idle_seconds", 0)
     embedded = dispatcher.EmbeddedDispatcher(interval_seconds=0.01)
     embedded.start()
     deadline = time.monotonic() + 2

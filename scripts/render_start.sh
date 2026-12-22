@@ -47,7 +47,8 @@ if ! kill -0 "$api" 2>/dev/null; then
 fi
 
 celery -A app.workers.celery_app.celery_app worker --loglevel="${LOG_LEVEL:-INFO}" \
-  --concurrency="${WORKER_CONCURRENCY:-1}" --max-tasks-per-child=20 &
+  --concurrency="${WORKER_CONCURRENCY:-1}" --max-tasks-per-child=20 \
+  --without-gossip --without-mingle &
 pids="$pids $!"
 
 set +e

@@ -9,17 +9,27 @@ class Database:
         self.url = url
         if url.startswith("sqlite:///"):
             Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
-        self.engine = create_engine(url, pool_pre_ping=True, connect_args={"check_same_thread": False, "timeout": 30} if url.startswith("sqlite") else {})
+        if url.startswith("sqlite"):
+            options = {"connect_args": {"check_same_thread": False, "timeout": 30}}
+        else:
+            # Hosted Postgres closes idle connections and pools them in transaction mode,
+            # where server-side prepared statements are not reliable.
+            options = {"pool_size": 5, "max_overflow": 5, "pool_recycle": 280,
+                       "connect_args": {"connect_timeout": 15, "prepare_threshold": None}}
+        self.engine = create_engine(url, pool_pre_ping=True, **options)
         if url.startswith("sqlite"):
             @event.listens_for(self.engine, "connect")
             def configure(connection, _):
                 connection.execute("PRAGMA foreign_keys=ON")
                 connection.execute("PRAGMA busy_timeout=30000")
                 connection.execute("PRAGMA journal_mode=WAL")
-        if initialize:
+        # PostgreSQL schemas are owned by Alembic; creating tables here would break its next upgrade.
+        if initialize and url.startswith("sqlite"):
+            from app.db.operations import create_indexes, metadata as operations_metadata
             metadata.create_all(self.engine)
-            from app.db.operations import metadata as operations_metadata
             operations_metadata.create_all(self.engine)
+            with self.engine.begin() as connection:
+                create_indexes(connection)
 
     @contextmanager
     def transaction(self):

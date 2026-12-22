@@ -3,6 +3,9 @@ import os
 import tempfile
 
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="claim-tests-")
+# A developer's .env must never point the tests at a real database.
+os.environ["DATABASE_URL"] = ""
+os.environ["DOCUMENT_STORE"] = "local"
 os.environ["OPENAI_API_KEY"] = ""
 os.environ["GOOGLE_API_KEY"] = ""
 

@@ -4,7 +4,9 @@ import os
 import re
 from pathlib import Path
 from typing import Protocol
+from sqlalchemy import delete, insert, select
 from app.core.config import settings
+from app.db.operations import document_objects
 
 
 class DocumentStore(Protocol):
@@ -23,6 +25,10 @@ def object_key(tenant_id, job_id):
     return f"tenant-{hashlib.sha256(tenant_id.encode()).hexdigest()[:32]}/{job_id}.pdf"
 
 
+class DocumentMissing(Exception):
+    """The record exists but its PDF does not (for example, a temporary disk was cleared)."""
+
+
 class LocalDocuments:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -39,7 +45,10 @@ class LocalDocuments:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as output: output.write(content)
 
-    def get(self, key): return self.path(key).read_bytes()
+    def get(self, key):
+        try: return self.path(key).read_bytes()
+        except FileNotFoundError: raise DocumentMissing() from None
+
     def delete(self, key): self.path(key).unlink(missing_ok=True)
 
 
@@ -54,7 +63,8 @@ class S3Documents:
         self.client.put_object(Bucket=self.bucket, Key=validate_key(key), Body=content, ContentType="application/pdf", ServerSideEncryption="AES256", ChecksumSHA256=__import__("base64").b64encode(hashlib.sha256(content).digest()).decode())
 
     def get(self, key):
-        response = self.client.get_object(Bucket=self.bucket, Key=validate_key(key))
+        try: response = self.client.get_object(Bucket=self.bucket, Key=validate_key(key))
+        except self.client.exceptions.NoSuchKey: raise DocumentMissing() from None
         body = response["Body"]
         try:
             content = body.read(settings.max_upload_bytes+1)
@@ -65,7 +75,28 @@ class S3Documents:
     def delete(self, key): self.client.delete_object(Bucket=self.bucket, Key=validate_key(key))
 
 
-def document_store(root):
+class DatabaseDocuments:
+    """PDFs in the SQL database. Suited to small upload limits on hosts without a persistent disk."""
+
+    def __init__(self, database): self.db = database
+
+    def put(self, key, content):
+        with self.db.transaction() as connection:
+            connection.execute(insert(document_objects).values(key=validate_key(key), content=content))
+
+    def get(self, key):
+        with self.db.engine.connect() as connection:
+            content = connection.execute(select(document_objects.c.content).where(document_objects.c.key == validate_key(key))).scalar()
+        if content is None: raise DocumentMissing()
+        return bytes(content)
+
+    def delete(self, key):
+        with self.db.transaction() as connection:
+            connection.execute(delete(document_objects).where(document_objects.c.key == validate_key(key)))
+
+
+def document_store(root, database):
+    if settings.document_store == "database": return DatabaseDocuments(database)
     if settings.document_store == "s3": return S3Documents()
     if settings.document_store != "local": raise ValueError("Unknown document store.")
     return LocalDocuments(Path(root)/"documents")

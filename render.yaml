@@ -1,7 +1,7 @@
 # Render Blueprint: the Mediclaim OS API, its Celery worker and the outbox
-# dispatcher in one free web service. This is a demo deployment: SQLite and
-# uploaded PDFs live on the container's temporary disk and are cleared when
-# the service restarts or sleeps. See "Deploy a free demo" in README.md.
+# dispatcher in one free web service. Accounts, claims and PDFs live in a Neon
+# PostgreSQL database, so restarts and sleeps lose nothing. See "Deploy" in
+# README.md.
 #
 # The queue is an existing Render Key Value shared with another project, so
 # none is created here. Paste its *internal* URL with database numbers that
@@ -43,16 +43,22 @@ services:
         value: openai
       - key: OPENAI_API_KEY
         sync: false
-      # Demo mode: demo/demo sign-in, local document store. Production mode
-      # requires PostgreSQL and a private S3 bucket (see app/core/config.py).
+      # Production mode refuses to start with unsafe settings (app/core/config.py).
       - key: APP_ENV
-        value: staging
+        value: production
+      # Neon connection string, as Neon shows it: postgresql://...?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # The built-in demo/demo sign-in: read-only, never sees stored claims.
       - key: AUTH_DEMO_ENABLED
         value: "true"
       - key: AUTH_COOKIE_SECURE
         value: "true"
+      # PDFs in PostgreSQL. For larger volumes use s3 with a private bucket.
       - key: DOCUMENT_STORE
-        value: local
+        value: database
+      - key: MAX_TENANT_STORAGE_BYTES
+        value: "104857600"
       - key: DATA_DIR
         value: /app/data
       # The Vercel site origin, e.g. https://mediclaim-os.vercel.app. Browsers
@@ -77,6 +83,17 @@ services:
       - key: MAX_PDF_PAGES
         value: "40"
       - key: MAX_TENANT_ACTIVE_JOBS
-        value: "5"
+        value: "10"
+      # Registration is open, so these bound what strangers can spend on extraction.
+      - key: MAX_TENANT_JOBS_PER_DAY
+        value: "50"
+      - key: MAX_TOTAL_JOBS_PER_DAY
+        value: "200"
+      # A claim that runs this long is stuck; free capacity for the next one.
+      - key: TASK_TIME_LIMIT_SECONDS
+        value: "900"
+      # With nothing to process, check rarely so Neon can suspend. New uploads wake it at once.
+      - key: DISPATCH_IDLE_SECONDS
+        value: "600"
       - key: LOG_LEVEL
         value: INFO

@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 from sqlalchemy import select, update, delete, insert
 from fastapi import HTTPException
-from app.db.schema_v1 import jobs, results, reviews, attempts, outbox, audits
+from app.db.schema_v1 import jobs, results, reviews, attempts, outbox, audits, idempotency
 from app.services.storage import utc_now
 
 
@@ -19,7 +19,7 @@ def delete_claim(store, job_id, tenant_id, actor):
         if not row["deleted"]:
             data = {**row["data"], "claim_id": "[deleted]", "filename": "deleted.pdf", "status": "failed", "error": None}
             connection.execute(update(jobs).where(jobs.c.id == job_id).values(deleted=True, status="failed", claim_id="[deleted]", data=data, version=row["version"]+1))
-            for table in (results, reviews, audits, attempts, outbox):
+            for table in (results, reviews, audits, attempts, outbox, idempotency):
                 connection.execute(delete(table).where(table.c.job_id == job_id))
             import uuid
             connection.execute(insert(audits).values(id=uuid.uuid4().hex, tenant_id=tenant_id, job_id=job_id, created_at=utc_now(), data={"action": "claim_deleted", "actor": actor}))

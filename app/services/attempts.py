@@ -1,15 +1,18 @@
 """Atomic leases and fenced completion for at-least-once task delivery."""
+import logging
 import time
 import uuid
 import random
 from datetime import datetime
 from contextlib import contextmanager
 from threading import Event, Thread
-from sqlalchemy import select, insert, update, func
+from sqlalchemy import select, insert, update, delete, func
 from app.core.config import settings
 from app.db.schema_v1 import jobs, attempts, results, outbox
 from app.services.storage import utc_now
 from app.core.versions import PIPELINE_VERSION, SCHEMA_VERSION, PROMPT_VERSION
+
+logger = logging.getLogger(__name__)
 
 
 class AttemptService:
@@ -32,6 +35,8 @@ class AttemptService:
             changed = connection.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.version == row["version"], jobs.c.status == "queued").values(status="processing", version=row["version"]+1, data={**row["data"], "status": "processing", "updated_at": utc_now()}))
             if changed.rowcount != 1: return None
             connection.execute(insert(attempts).values(**attempt))
+            # Delivered: the intent has done its job. A failed attempt writes a new one.
+            connection.execute(delete(outbox).where(outbox.c.job_id == job_id))
             return attempt
 
     def _owned(self, connection, fence):
@@ -94,7 +99,15 @@ class AttemptService:
                     if not current: continue
                     self._finish_failure(connection, current, job, True, "Worker lease expired.")
                     recovered += 1
+        self._republish_lost()
         return recovered
+
+    def _republish_lost(self):
+        """Redis can lose a message after accepting it (a restart without persistence).
+        A job still queued long after publishing is sent again; acquire() ignores duplicates."""
+        waiting = select(jobs.c.id).where(jobs.c.status == "queued", jobs.c.deleted.is_(False))
+        with self.store.db.transaction() as connection:
+            connection.execute(update(outbox).where(outbox.c.published.is_(True), outbox.c.available_at <= time.time()-settings.republish_after_seconds, outbox.c.job_id.in_(waiting)).values(published=False, available_at=time.time()))
 
     @contextmanager
     def keep_alive(self, fence):
@@ -103,7 +116,9 @@ class AttemptService:
             while not stopped.wait(max(1, settings.worker_lease_seconds/3)):
                 try:
                     if not self.heartbeat(fence): break
-                except Exception: break
+                except Exception:
+                    # A brief database error must not give up the lease; the next pulse renews it.
+                    logger.warning("Lease heartbeat failed; will retry.")
         thread = Thread(target=pulse, daemon=True)
         thread.start()
         try: yield

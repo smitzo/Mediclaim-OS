@@ -2,9 +2,9 @@ from __future__ import annotations
 import logging
 import hmac
 import secrets
+from typing import Literal, get_args
 
-
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -26,17 +26,34 @@ from app.services.processor import process_claim_pdf
 from app.services.auth import auth_store
 from app.services.storage import storage
 from app.services.attempts import AttemptService
+from app.services.documents import DocumentMissing
 from app.utils.pdf_utils import get_page_count
+from app.workers.dispatcher import wake
 from app.workers.tasks import process_claim_job
 
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "claimops_session"
 CSRF_COOKIE = "claimops_csrf"
+READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+ClaimState = Literal["queued", "processing", "needs_review", "succeeded", "partial", "failed"]
+
+
+def _same(left: str, right: str) -> bool:
+    """Constant-time comparison that also accepts non-ASCII header bytes."""
+    return hmac.compare_digest(left.encode("utf-8", "surrogatepass"), right.encode("utf-8", "surrogatepass"))
+
+
+def _client_addresses(request: Request) -> tuple[str, str]:
+    """The address the client claims (first X-Forwarded-For entry behind a trusted proxy), and the
+    one the nearest proxy saw. Only the second cannot be forged by a direct caller."""
+    address = request.client.host if request.client else "unknown"
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return address, forwarded.rsplit(",", 1)[-1].strip() or address
 
 
 async def _csrf_guard(request: Request) -> None:
-    if request.method in {"GET", "HEAD", "OPTIONS"}:
+    if request.method in READ_METHODS:
         return
     origin = request.headers.get("origin")
     allowed = {v.strip() for v in settings.allowed_origins.split(",")}
@@ -44,7 +61,7 @@ async def _csrf_guard(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Request origin is not allowed.")
     cookie = request.cookies.get(CSRF_COOKIE, "")
     header = request.headers.get("X-CSRF-Token", "")
-    if not cookie or not header or not hmac.compare_digest(cookie, header):
+    if not cookie or not header or not _same(cookie, header):
         raise HTTPException(status_code=403, detail="Valid CSRF protection is required.")
 
 
@@ -69,14 +86,18 @@ async def csrf(request: Request, response: Response):
 
 @router.post("/auth/register-company", response_model=AuthSession, tags=["Auth"])
 def register_company(payload: AuthRegisterRequest, request: Request, response: Response) -> AuthSession:
-    auth_store.limit_auth(request.client.host if request.client else "unknown", payload.username)
+    address, network = _client_addresses(request)
+    auth_store.limit_auth(address, payload.username, network)
     return _session_response(request, response, auth_store.register(payload.company_name, payload.username, payload.password))
 
 
 @router.post("/auth/sign-in", response_model=AuthSession, tags=["Auth"])
 def sign_in(payload: AuthSigninRequest, request: Request, response: Response) -> AuthSession:
-    auth_store.limit_auth(request.client.host if request.client else "unknown", payload.username)
-    return _session_response(request, response, auth_store.signin(payload.username, payload.password))
+    address, network = _client_addresses(request)
+    auth_store.limit_auth(address, payload.username, network)
+    session = auth_store.signin(payload.username, payload.password)
+    auth_store.forgive_auth(address, payload.username, network)
+    return _session_response(request, response, session)
 
 
 @router.post("/auth/sign-out", tags=["Auth"])
@@ -97,8 +118,11 @@ def _current_session(
     token = request.cookies.get(SESSION_COOKIE)
     session = auth_store.authenticate(token)
     csrf = request.cookies.get(CSRF_COOKIE, "")
-    if request.method not in {"GET", "HEAD", "OPTIONS"} and not auth_store.verify_csrf(token, csrf):
-        raise HTTPException(status_code=403, detail="Invalid session CSRF token.")
+    if request.method not in READ_METHODS:
+        if not auth_store.verify_csrf(token, csrf):
+            raise HTTPException(status_code=403, detail="Invalid session CSRF token.")
+        if session.demo:
+            raise HTTPException(status_code=403, detail="The sample workspace is read-only. Create a company account to process your own claims.")
     if tenant_id is not None and tenant_id.strip() != session.tenant_id:
         raise HTTPException(status_code=403, detail="Tenant header conflicts with the authenticated session.")
     return session.model_copy(update={"csrf_token": csrf})
@@ -230,30 +254,46 @@ async def submit_claim_batch(
     return ClaimBatchSubmitResponse(jobs=jobs, rejected=rejected)
 
 
+@router.get("/limits", tags=["Claims"], summary="Upload limits, so a client can check files before sending them")
+def upload_limits() -> dict[str, int]:
+    return {"max_upload_bytes": settings.max_upload_bytes, "max_pdf_pages": settings.max_pdf_pages, "max_batch_files": settings.max_batch_files}
+
+
+@router.get("/claims/summary", tags=["Claims"], summary="Count claims by state")
+def claim_summary(session: AuthSession = Depends(_current_session)) -> dict:
+    counts = storage.state_counts(session.tenant_id)
+    return {"total": sum(counts.values()), "states": {state: counts.get(state, 0) for state in get_args(ClaimState)}}
+
+
 @router.get(
     "/claims",
     response_model=list[ClaimJob],
-    summary="List recent claim jobs",
+    summary="List claims, newest first; X-Total-Count holds the number that match",
     tags=["Claims"],
 )
 def list_claim_jobs(
+    response: Response,
     limit: int = 100,
     offset: int = 0,
     status: JobStatus | None = None,
     q: str | None = None,
     review_required: bool | None = None,
+    state: list[ClaimState] | None = Query(default=None, description="Any of these states; needs_review is a succeeded claim with open findings"),
     session: AuthSession = Depends(_current_session),
 ) -> list[ClaimJob]:
     bounded_limit = max(1, min(limit, 500))
-    bounded_offset = max(0, offset)
-    return storage.list_jobs(
+    bounded_offset = max(0, min(offset, 1_000_000))
+    found, total = storage.find_jobs(
         limit=bounded_limit,
         tenant_id=session.tenant_id,
         status=status,
         query=q,
         offset=bounded_offset,
         review_required=review_required,
+        states=state,
     )
+    response.headers["X-Total-Count"] = str(total)
+    return found
 
 
 @router.get(
@@ -276,7 +316,8 @@ def delete_claim_job(job_id: str, session: AuthSession = Depends(require_role("a
 
 @router.get("/claims/{job_id}/document", tags=["Claims"])
 def get_claim_document(job_id: str, session: AuthSession = Depends(_current_session)):
-    content = storage.read_pdf(job_id, session.tenant_id)
+    try: content = storage.read_pdf(job_id, session.tenant_id)
+    except DocumentMissing: raise HTTPException(status_code=410, detail="The PDF is no longer stored. The extracted data is still available.")
     return Response(content, media_type="application/pdf", headers={"Cache-Control": "no-store", "Content-Disposition": 'inline; filename="claim.pdf"', "X-Content-Type-Options": "nosniff"})
 
 
@@ -363,6 +404,7 @@ def _store_and_enqueue(claim_id, filename, pdf_bytes, page_count, tenant_id, ide
 def _enqueue_job(job: ClaimJob) -> None:
     # The durable outbox owns delivery; broker failure must not lose the accepted job.
     storage.dispatch_outbox(process_claim_job.delay, job_id=job.job_id)
+    wake()
 
 
 def _claim_id_for_upload(upload: UploadFile, index: int, claim_ids: list[str] | None) -> str:

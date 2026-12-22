@@ -47,12 +47,22 @@ batches can partially succeed and are not one atomic submission.
 
 Sessions are opaque and stored hashed, with expiry and revocation. Production
 requires `APP_ENV=production`, `AUTH_COOKIE_SECURE=true`, explicit HTTPS
-`ALLOWED_ORIGINS`, PostgreSQL, private S3 configuration, and a monitoring token of
-at least 32 characters. TLS termination, encryption of database volumes/backups,
+`ALLOWED_ORIGINS`, PostgreSQL, `DOCUMENT_STORE=database` or a private S3 bucket, and a
+monitoring token of at least 32 characters. TLS termination, encryption of database volumes/backups,
 secret injection and rotation, and S3 bucket access policy are deployment duties.
 Do not use the development Compose configuration as a production security claim.
-Demo login requires `AUTH_DEMO_ENABLED=true` in development; it is always denied
-in production. Set `NEXT_PUBLIC_DEMO_ENABLED=true` only for a development demo UI.
+Demo login requires `AUTH_DEMO_ENABLED=true`. A demo session is read-only: the API
+refuses every write except sign-out, storage refuses its workspace, and its claim
+lists are empty. The sample claims it shows are bundled with the frontend. Set
+`NEXT_PUBLIC_DEMO_ENABLED=true` to offer it on the sign-in screen.
+
+Sign-in attempts are limited per client address, per account and per nearest proxy
+address. The last one matters because a caller who reaches the API directly can forge
+the first `X-Forwarded-For` entry. Successful sign-ins do not use the allowance.
+Passwords use PBKDF2-SHA256 with 600,000 iterations; older hashes are upgraded at sign-in.
+
+Deleted claims and manual retries count toward `MAX_TENANT_JOBS_PER_DAY` and
+`MAX_TOTAL_JOBS_PER_DAY`, because each one used the extraction provider.
 
 ## Result and review contract
 
@@ -108,6 +118,9 @@ marks each intent, so a slow broker never holds database locks. Broker errors ba
 off per intent. A crash after publish may duplicate a message; a worker can acquire
 only a queued job. A lease heartbeat preserves active ownership. Completion checks
 that ownership and atomically commits a versioned result with terminal state.
+A job still queued `REPUBLISH_AFTER_SECONDS` after its message was sent is published
+again, which covers a Redis restart without persistence. With no unfinished work the
+dispatcher slows to `DISPATCH_IDLE_SECONDS`; a new upload wakes an embedded dispatcher.
 The dispatcher requeues expired leases, with bounded attempts, jitter and a
 deadline. A stale worker cannot commit. Provider billing is not exactly once.
 Provider 429/5xx responses are retried inside the call (`PROVIDER_RETRY_ATTEMPTS`,
@@ -127,8 +140,8 @@ paths separately. Never repair stuck work by editing database statuses directly.
 document dependency access and returns 503 when unavailable. Readiness does not
 prove worker availability or customer acceptance. `/metrics` reports shared route
 counters (atomic per-route increments, written off the event loop), total latency, aggregate job states, queue age and expired leases.
-Production metrics require `Authorization: Bearer <METRICS_TOKEN>` on an internal
-monitoring network. Never put tokens in URLs or log document content.
+Request counts are buffered in memory for up to 10 seconds. Metrics require `Authorization: Bearer <METRICS_TOKEN>` in
+production and wherever a token is set. Never put tokens in URLs or log document content.
 
 Use `ops/alerts.json` as initial monitoring conditions, then set thresholds from
 recorded load/recovery targets. Exercise dependency loss, queue backlog, expired

@@ -1,10 +1,10 @@
-import os
 from alembic import context
 from sqlalchemy import create_engine
+from app.core.config import settings
 from app.db.schema_v1 import metadata
 
 config = context.config
-url = os.environ.get("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
+url = settings.database_url or config.get_main_option("sqlalchemy.url")
 if context.is_offline_mode():
     context.configure(url=url, target_metadata=metadata, literal_binds=True)
     with context.begin_transaction(): context.run_migrations()

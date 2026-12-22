@@ -22,8 +22,8 @@ flowchart LR
 | Component | Responsibility |
 | --- | --- |
 | SQLAlchemy database | Tenants and memberships, hashed sessions, job metadata, idempotency keys, enqueue intents, worker attempts, result versions, review state, audit and metrics. Native development defaults to SQLite at `DATA_DIR/claims.sqlite3`. Compose uses PostgreSQL and runs Alembic migrations. |
-| Document store | Original PDFs. The local adapter uses `DATA_DIR/documents`. Compose mounts a named volume shared by the backend services. An S3 adapter implements the same interface. The server generates object keys and verifies the stored checksum when reading a claim. |
-| Redis | Celery broker and task-result backend. The claims API reads the extraction from the SQL result record. |
+| Document store | Original PDFs. The local adapter uses `DATA_DIR/documents`. Compose mounts a named volume shared by the backend services. `DOCUMENT_STORE=database` keeps PDFs in PostgreSQL for hosts without a persistent disk; it suits small upload limits, because PDFs then share the database's storage quota and backups. An S3 adapter implements the same interface. The server generates object keys and verifies the stored checksum when reading a claim. |
+| Redis | Celery broker. Task results are not stored in it. The claims API reads the extraction from the SQL result record. |
 | Next.js | Serves the landing page, the prepared demo and the workspace. The workspace submits PDFs and polls the API for job metadata before fetching results and review state. |
 
 See the [records schema](../app/db/schema_v1.py), [document adapters](../app/services/documents.py) and [Compose topology](../docker-compose.yml).
@@ -43,6 +43,7 @@ The compatibility endpoint `POST /api/process` also validates and persists a job
 | --- | --- |
 | A PDF takes seconds to process | The synchronous endpoint moves blocking work to the thread pool. Upload handlers also offload page counting, storage and enqueue work. Blocking auth and database routes use synchronous FastAPI handlers. The event loop can continue serving other requests while the calling client waits. |
 | Redis is slow, or a publisher stops after sending | The dispatcher leases due outbox rows for 30 seconds, commits, publishes outside the transaction, then records each outcome. A crash can cause redelivery after expiry. Only a queued job can be acquired. |
+| Redis loses a message it had accepted | The job stays queued in SQL. After ten minutes the dispatcher publishes it again. If the first message does arrive, only one delivery can acquire the job. |
 | A worker loses ownership mid-claim | A heartbeat renews the attempt lease. The dispatcher reconciles expired attempts. Retryable jobs are requeued within the attempt and deadline limits. A unique attempt token, checked on completion, prevents a late worker from overwriting the current result. A repeated attempt may still make additional provider calls. |
 | The provider rate-limits or returns a server error | The client retries transient errors within the call, twice by default. It uses bounded backoff with jitter and a numeric OpenAI `Retry-After` when supplied. A transient error that escapes extraction can trigger a later worker attempt. Missing credentials and spent budgets bypass classifier retries. |
 | Several requests finish on the same route | Request counts and cumulative latency are incremented atomically in SQL off the event loop. `/metrics` also reports job counts, oldest queue age and expired leases. `/health/ready` checks database, document store and broker access. A processed test claim also exercises the worker. |

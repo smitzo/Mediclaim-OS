@@ -249,20 +249,20 @@ class ClaimBatchSubmitResponse(BaseModel):
 
 
 class AuthRegisterRequest(BaseModel):
-    company_name: str
-    username: str
-    password: str
+    company_name: str = Field(max_length=300)
+    username: str = Field(max_length=300)
+    password: str = Field(max_length=2000)
 
 
 class AuthMemberRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=300)
+    password: str = Field(max_length=2000)
     role: Literal["uploader", "reviewer", "administrator"]
 
 
 class AuthSigninRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=300)
+    password: str = Field(max_length=2000)
 
 
 class AuthSession(BaseModel):
@@ -293,10 +293,10 @@ class ClaimReview(BaseModel):
 class ClaimReviewUpdate(BaseModel):
     expected_version: int = Field(ge=0)
     result_version: int = Field(ge=1)
-    acknowledged_findings: list[str] = Field(default_factory=list)
+    acknowledged_findings: list[str] = Field(default_factory=list, max_length=5000)
     status: Literal["needs_review", "approved", "rejected", "corrected"] = "needs_review"
     reviewer: Optional[str] = None
-    notes: str = ""
+    notes: str = Field(default="", max_length=10_000)
     corrected_data: dict[str, Any] = Field(default_factory=dict)
 
 

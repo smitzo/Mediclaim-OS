@@ -1,12 +1,15 @@
 """Background execution with atomic leases and fenced result writes."""
 import logging
 import httpx
+from sqlalchemy.exc import InterfaceError, OperationalError
+from app.services.documents import DocumentMissing
 from app.services.processor import process_claim_pdf
 from app.services.storage import storage
 from app.services.attempts import AttemptService
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+TRANSIENT = (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError, OperationalError, InterfaceError)
 
 
 @celery_app.task(name="claims.process", bind=True, autoretry_for=(), max_retries=0)
@@ -20,7 +23,12 @@ def process_claim_job(self, job_id: str):
             response = process_claim_pdf(job.claim_id, storage.read_pdf(job_id, attempt["tenant_id"]))
             committed = service.complete(attempt["fence"], response)
         return {"job_id": job_id, "status": "completed" if committed else "stale"}
+    except DocumentMissing:
+        service.fail(attempt["fence"], error="The PDF is no longer stored. Upload it again.")
+        logger.error("Claim document is missing", extra={"job_id": job_id})
+        return {"job_id": job_id, "status": "failed"}
     except Exception as exc:
-        service.fail(attempt["fence"], retryable=isinstance(exc, (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError)))
-        logger.error("Claim attempt failed", extra={"job_id": job_id})
+        retryable = isinstance(exc, TRANSIENT)
+        service.fail(attempt["fence"], retryable=retryable, error="The extraction service was unavailable. Try again later." if retryable else "This PDF could not be processed.")
+        logger.error("Claim attempt failed (%s)", type(exc).__name__, extra={"job_id": job_id})
         return {"job_id": job_id, "status": "failed"}
