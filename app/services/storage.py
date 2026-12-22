@@ -252,8 +252,9 @@ class ClaimStorage:
                 changed = connection.execute(update(reviews).where(reviews.c.job_id == job_id, reviews.c.version == version).values(version=version+1, data=review.model_dump(mode="json")))
                 if changed.rowcount != 1: raise HTTPException(status_code=409, detail="Review changed. Reload before saving.")
             still_open = payload.status == "needs_review"
-            if job["data"].get("review_required", False) != still_open:
-                connection.execute(update(jobs).where(jobs.c.id == job_id).values(version=job["version"]+1, data={**job["data"], "review_required": still_open, "updated_at": utc_now()}))
+            decision = None if still_open else payload.status
+            if job["data"].get("review_required", False) != still_open or job["data"].get("review_decision") != decision:
+                connection.execute(update(jobs).where(jobs.c.id == job_id).values(version=job["version"]+1, data={**job["data"], "review_required": still_open, "review_decision": decision, "updated_at": utc_now()}))
             connection.execute(insert(audits).values(id=uuid.uuid4().hex, tenant_id=job["tenant_id"], job_id=job_id, created_at=utc_now(), data={"action": "review_saved", "actor": payload.reviewer, "review_version": version+1, "result_version": result["version"], "before": previous["data"] if previous else None, "after": review.model_dump(mode="json")}))
             return review
 

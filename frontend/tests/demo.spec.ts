@@ -2,11 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import fixture from "../public/demo/sample-claim.json";
 
-const selectSample = (page: Page) => page.getByRole("button", { name: "Select demo PDF:" , exact: false }).click();
+const show = (page: Page) => page.getByRole("button", { name: "Show extracted values", exact: true });
 async function runSample(page: Page) {
-  await selectSample(page);
-  await page.getByRole("button", { name: "Run demo", exact: true }).click();
-  await expect(page.getByText("Complete", { exact: true })).toBeVisible();
+  await show(page).click();
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
 }
 
 test("runs the matching sample without any backend request or browser error", async ({ page }) => {
@@ -15,15 +14,14 @@ test("runs the matching sample without any backend request or browser error", as
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests.push(request.url()); });
   await page.goto("/demo");
-  await expect(page.getByRole("button", { name: "Run demo", exact: true })).toBeDisabled();
+  await expect(show(page)).toBeEnabled();
   await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
-  await expect(page.getByText("From PDF to structured data", { exact: true })).toBeVisible();
   await runSample(page);
   await expect(page.getByRole("region", { name: "Patient & policy", exact: true })).toContainText("Aarya Mehta");
   await expect(page.getByRole("region", { name: "Discharge summary", exact: true })).toContainText("12 Oct 2026");
   await expect(page.getByRole("table")).toContainText("₹48,500");
-  await expect(page.getByRole("status")).toContainText("One claim and three pages loaded");
-  await expect(page.getByText("Uses prepared sample results.")).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("Sample claim loaded");
+  await expect(page.getByText("The results are prepared in advance")).toBeVisible();
   await expect(page.getByRole("img", { name: /Claim form, page 1/ })).toBeVisible();
   expect(errors).toEqual([]);
   expect(apiRequests).toEqual([]);
@@ -38,13 +36,13 @@ test("source references navigate to the matching page and zoom resets", async ({
   await expect(page.getByRole("img", { name: /Discharge, page 2/ })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Reset zoom" })).toHaveText("125%");
-  await page.getByRole("button", { name: "View source page 3 for itemized bill" }).click();
+  await page.getByRole("button", { name: "View source page 3 for itemised bill" }).click();
   await expect(page.getByLabel("Page", { exact: true })).toHaveValue("3");
   await expect(page.getByRole("link", { name: "Open PDF at page 3 in a new tab" })).toHaveAttribute("href", /#page=3$/);
-  await page.getByRole("button", { name: "Reset demo", exact: true }).click();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
   await expect(page.getByLabel("Page", { exact: true })).toHaveValue("1");
   await expect(page.getByRole("button", { name: "Reset zoom" })).toHaveText("100%");
-  await expect(page.getByRole("button", { name: "Run demo", exact: true })).toBeDisabled();
+  await expect(show(page)).toBeEnabled();
   await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
 });
 
@@ -90,15 +88,14 @@ test("reset cancels pending results and permits a fresh run", async ({ page }) =
     } else await route.fulfill({ json: fixture });
   });
   await page.goto("/demo");
-  await selectSample(page);
-  await page.getByRole("button", { name: "Run demo", exact: true }).click();
+  await show(page).click();
   await started;
-  await expect(page.getByRole("button", { name: "Loading sample…" })).toBeDisabled();
-  await page.getByRole("button", { name: "Reset demo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Start over", exact: true }).click();
   release();
   await served;
-  await expect(page.getByText("From PDF to structured data", { exact: true })).toBeVisible();
-  await expect(page.getByText("Complete", { exact: true })).toHaveCount(0);
+  await expect(show(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
   await runSample(page);
 });
 
@@ -113,14 +110,12 @@ for (const failure of failures) {
   test(`recovers from ${failure.name} without displaying success`, async ({ page }) => {
     await page.route(failure.path, (route) => route.fulfill({ status: failure.status, body: failure.body, contentType: "application/json" }));
     await page.goto("/demo");
-    await selectSample(page);
-    await page.getByRole("button", { name: "Run demo", exact: true }).click();
+    await show(page).click();
     await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
-    await expect(page.getByText("Complete", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
     await page.unroute(failure.path);
-    await page.getByRole("button", { name: "Try demo again", exact: true }).click();
-    await expect(page.getByText("Complete", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
   });
 }
 
@@ -145,12 +140,11 @@ test("narrow screens and JSON stay within the page width", async ({ page }) => {
   expect(await noOverflow()).toBe(true);
 });
 
-test("company access remains separate from the public demo", async ({ page }) => {
+test("the sample leads to sign-in and back", async ({ page }) => {
   await page.route("**/api/**", (route) => route.fulfill({ status: 401, json: { detail: "Not authenticated" } }));
   await page.goto("/demo");
-  await page.getByRole("link", { name: "Company workspace", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace$/);
-  await expect(page.getByRole("heading", { name: "Company access", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Try the public demo" }).click();
-  await expect(page.getByRole("heading", { name: "Document Processor", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Open workspace", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+  await page.getByRole("link", { name: "See one sample claim without signing in" }).click();
+  await expect(page.getByRole("heading", { name: "Sample claim", exact: true })).toBeVisible();
 });

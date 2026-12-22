@@ -47,7 +47,7 @@ def validate_claim(data, evidence=None):
         for field in missing_fields(section, data.get(section, {})):
             add("required_field_missing", [f"{section}.{field}"], "Required field is missing.")
     for path, item in evidence.items():
-        if item.verification == "missing_evidence": add("unsupported_field", [path], "No literal source evidence supports this value.")
+        if item.verification == "missing_evidence": add("unsupported_field", [path], "This value was not found in the text of the PDF.")
     identity, bill, discharge = (data.get(key, {}) for key in ("identity", "itemized_bill", "discharge_summary"))
     if identity.get("patient_name") and bill.get("patient_name") and normalize(identity["patient_name"]) != normalize(bill["patient_name"]):
         add("patient_mismatch", ["identity.patient_name", "itemized_bill.patient_name"], "Patient identity differs between documents.")

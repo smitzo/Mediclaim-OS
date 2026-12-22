@@ -8,9 +8,9 @@ Mediclaim OS takes a medical insurance claim PDF, classifies its pages and extra
 
 | Open | What you can do |
 | --- | --- |
-| `/` and `/demo` | Start the Next.js frontend, select the included fictional PDF and choose **Run demo**. Inspect and export its prepared result. The demo runs entirely in the frontend. |
+| `/` and `/demo` | Start the Next.js frontend, open `/demo` and choose **Show extracted values** for the fictional PDF. The prepared result is served by the frontend; no backend is needed. |
 | `/workspace` | Start the frontend and backend, register a local company, upload a PDF and follow its queued job through extraction and review. |
-| `/docs` on the API | Inspect the FastAPI contracts for authentication, single and batch uploads, synchronous processing, job status, documents, results and reviews. |
+| `/docs` on a development API | Inspect the FastAPI contracts for authentication, single and batch uploads, synchronous processing, job status, documents, results and reviews. |
 
 ## Follow a real upload
 
@@ -30,7 +30,7 @@ To follow the implementation in Git, read `ae8d912` for model-first extraction, 
 | What happens to an HTTP request? | [API routes](app/api/routes.py), [job storage](app/services/storage.py) |
 | Which agent sees which pages? | [Graph](app/core/graph.py), [routing and result schemas](app/core/schemas.py), [agents](app/agents/) |
 | Why did a result need review? | [Evidence](app/services/evidence.py), [validation](app/services/validation.py), [quality policy](app/services/quality.py) |
-| What does the reviewer see? | [Workspace dashboard](frontend/components/company-dashboard.tsx), [review form](frontend/components/claim-review.tsx) |
+| What does the reviewer see? | [Workspace dashboard](frontend/components/workspace/dashboard.tsx), [review form](frontend/components/workspace/claim-review.tsx) |
 | How do we catch extraction regressions? | [Realistic specimen evaluator](scripts/evaluate_realistic.py), [CI checks](.github/workflows/quality.yml) |
 
 The evaluation uses fictional claims with labelled ground truth. Customer acceptance thresholds and additional checks are tracked in the [operating guide](docs/OPERATIONS.md).

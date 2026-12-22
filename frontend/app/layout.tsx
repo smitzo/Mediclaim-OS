@@ -11,8 +11,8 @@ const inter = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Mediclaim OS · Medical claim PDFs to validated JSON",
-  description: "Mediclaim OS classifies every page of a medical claim PDF, routes pages to specialist extraction agents and returns one validated patient, discharge and billing record.",
+  title: "Mediclaim OS · Review medical claims without retyping them",
+  description: "Extract patient, policy, hospital stay and billing details from medical claim PDFs, check each value against its page and record your decision.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

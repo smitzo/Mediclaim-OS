@@ -1,6 +1,8 @@
-import { apiFetch } from "./http";
+import { apiFetch, parseResponse } from "./http";
 
 export type JobStatus = "queued" | "processing" | "succeeded" | "partial" | "failed";
+/** What a claim shows as: a succeeded claim with open findings is "needs_review". */
+export type ClaimState = JobStatus | "needs_review";
 
 export type ClaimJob = {
   job_id: string;
@@ -15,6 +17,7 @@ export type ClaimJob = {
   retry_count?: number;
   error?: string | null;
   review_required?: boolean;
+  review_decision?: "approved" | "rejected" | "corrected" | null;
   result_url?: string | null;
 };
 
@@ -49,78 +52,60 @@ export type ClaimReview = {
   updated_at: string;
 };
 
+export type ClaimQuery = { states: ClaimState[]; search: string; limit: number; offset: number };
+export type ClaimPage = { jobs: ClaimJob[]; total: number };
+export type ClaimSummary = { total: number; states: Partial<Record<ClaimState, number>> };
+export type UploadLimits = { max_upload_bytes: number; max_pdf_pages: number; max_batch_files: number };
+export type ReviewUpdate = Pick<ClaimReview, "status" | "notes" | "corrected_data" | "result_version" | "acknowledged_findings"> & { expected_version: number };
 
-
-export async function listJobs(): Promise<ClaimJob[]> {
-  const response = await apiFetch(`/api/claims?limit=100`, {
-    cache: "no-store",
-  });
-  return parseResponse<ClaimJob[]>(response);
+async function get<T>(path: string): Promise<T> {
+  return parseResponse<T>(await apiFetch(path, { cache: "no-store" }));
 }
 
-export async function submitClaims(files: File[]): Promise<{ jobs: ClaimJob[]; rejected: Array<Record<string, string>> }> {
+const claimPath = (jobId: string) => `/api/claims/${encodeURIComponent(jobId)}`;
+
+export async function listClaims({ states, search, limit, offset }: ClaimQuery): Promise<ClaimPage> {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  states.forEach((state) => params.append("state", state));
+  if (search) params.set("q", search);
+  const response = await apiFetch(`/api/claims?${params}`, { cache: "no-store" });
+  const jobs = await parseResponse<ClaimJob[]>(response);
+  const total = Number(response.headers.get("X-Total-Count") ?? NaN);
+  return { jobs, total: Number.isFinite(total) ? total : offset + jobs.length };
+}
+
+export const getClaimSummary = () => get<ClaimSummary>("/api/claims/summary");
+export const getUploadLimits = () => get<UploadLimits>("/api/limits");
+export const getClaim = (jobId: string) => get<ClaimJob>(claimPath(jobId));
+export const getClaimResult = (jobId: string) => get<ClaimResponse>(`${claimPath(jobId)}/result`);
+export const getClaimReview = (jobId: string) => get<ClaimReview>(`${claimPath(jobId)}/review`);
+
+export async function getClaimDocument(jobId: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await apiFetch(`${claimPath(jobId)}/document`, { cache: "no-store", signal });
+  if (!response.ok) await parseResponse(response);
+  return new Blob([await response.arrayBuffer()], { type: "application/pdf" });
+}
+
+/** The key makes a repeated upload of the same file return the first claim instead of creating another. */
+export async function submitClaim(file: File, claimId: string, idempotencyKey: string): Promise<ClaimJob> {
   const form = new FormData();
-  files.forEach((file) => form.append("files", file));
-
-  const response = await apiFetch(`/api/claims/batch`, {
-    method: "POST",
-    body: form
-  });
-  return parseResponse(response);
+  form.append("claim_id", claimId);
+  form.append("file", file);
+  const response = await apiFetch("/api/claims", { method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: form });
+  return (await parseResponse<{ job: ClaimJob }>(response)).job;
 }
 
-export async function getClaimResult(jobId: string): Promise<ClaimResponse> {
-  const response = await apiFetch(`/api/claims/${jobId}/result`, {
-    cache: "no-store",
-  });
-  return parseResponse<ClaimResponse>(response);
-}
-
-export async function getClaimReview(jobId: string): Promise<ClaimReview> {
-  const response = await apiFetch(`/api/claims/${jobId}/review`, {
-    cache: "no-store",
+export async function saveClaimReview(jobId: string, review: ReviewUpdate): Promise<ClaimReview> {
+  const response = await apiFetch(`${claimPath(jobId)}/review`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(review),
   });
   return parseResponse<ClaimReview>(response);
 }
 
-export async function saveClaimReview(
-  jobId: string,
-  review: Pick<ClaimReview, "status" | "notes" | "corrected_data" | "result_version" | "acknowledged_findings"> & { expected_version: number },
-): Promise<ClaimReview> {
-  const response = await apiFetch(`/api/claims/${jobId}/review`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(review)
-  });
-  return parseResponse<ClaimReview>(response);
+export async function retryClaim(jobId: string): Promise<ClaimJob> {
+  return parseResponse<ClaimJob>(await apiFetch(`${claimPath(jobId)}/retry`, { method: "POST" }));
 }
 
-export async function retryClaimJob(jobId: string): Promise<ClaimJob> {
-  const response = await apiFetch(`/api/claims/${jobId}/retry`, {
-    method: "POST",
-  });
-  return parseResponse<ClaimJob>(response);
-}
-
-async function parseResponse<T>(response: Response): Promise<T> {
-  if (response.ok) {
-    return response.json() as Promise<T>;
-  }
-
-  let message = `Request failed with ${response.status}`;
-  try {
-    const payload = await response.json();
-    if (payload?.detail) {
-      message = Array.isArray(payload.detail) ? payload.detail.map(String).join(", ") : String(payload.detail);
-    }
-  } catch {
-    // Keep the status-based message when the server does not return JSON.
-  }
-  throw new ApiError(message, response.status);
-}
-
-export class ApiError extends Error {
-  constructor(message: string, public status: number) { super(message); }
+export async function deleteClaim(jobId: string): Promise<void> {
+  await parseResponse(await apiFetch(claimPath(jobId), { method: "DELETE" }));
 }

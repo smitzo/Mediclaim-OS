@@ -63,7 +63,7 @@ class AttemptService:
             connection.execute(insert(results).values(job_id=job["id"], version=version, tenant_id=job["tenant_id"], data=response.model_dump(mode="json")))
             status = {"success": "succeeded", "succeeded": "succeeded", "needs_review": "succeeded", "partial": "partial"}.get(response.status, "failed")
             review_required = response.status != "success" or bool(response.processing_summary.get("quality", {}).get("requires_review"))
-            connection.execute(update(jobs).where(jobs.c.id == job["id"]).values(status=status, version=job["version"]+1, data={**job["data"], "status": status, "updated_at": utc_now(), "error": None, "review_required": review_required}))
+            connection.execute(update(jobs).where(jobs.c.id == job["id"]).values(status=status, version=job["version"]+1, data={**job["data"], "status": status, "updated_at": utc_now(), "error": None, "review_required": review_required, "review_decision": None}))
             connection.execute(update(attempts).where(attempts.c.id == attempt["id"]).values(status="completed", data={**attempt["data"], "completed_at": utc_now(), "provider_usage": response.processing_summary.get("provider_usage", {})}))
             return True
 

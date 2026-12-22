@@ -81,6 +81,9 @@ def test_hidden_text_forces_review_and_acknowledgement(client):
     assert client.put(f"/api/claims/{job.job_id}/review", json=review).status_code == 422
     accepted = client.put(f"/api/claims/{job.job_id}/review", json={**review, "acknowledged_findings": [finding.id], "notes": "Checked page 1"})
     assert accepted.status_code == 200
+    assert client.get(f"/api/claims/{job.job_id}").json()["review_decision"] == "approved"
+    reopened = client.put(f"/api/claims/{job.job_id}/review", json={**review, "status": "needs_review", "expected_version": 1})
+    assert reopened.status_code == 200 and client.get(f"/api/claims/{job.job_id}").json()["review_decision"] is None
 
 
 def test_model_cannot_exempt_values_from_the_evidence_check():

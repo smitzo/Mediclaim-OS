@@ -238,6 +238,8 @@ class ClaimJob(BaseModel):
     error: Optional[str] = None
     # The latest result needs a human before it can be relied on (set at completion, cleared by review)
     review_required: bool = False
+    # The reviewer's saved decision on the latest result
+    review_decision: Optional[Literal["approved", "rejected", "corrected"]] = None
     result_url: Optional[str] = None
 
 

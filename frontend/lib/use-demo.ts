@@ -6,7 +6,6 @@ import { demoSample, parseDemoResult, type DemoResult } from "./demo-sample";
 export type DemoStatus = "idle" | "loading" | "complete" | "error";
 
 export function useDemo() {
-  const [selected, setSelected] = useState(false);
   const [status, setStatus] = useState<DemoStatus>("idle");
   const [result, setResult] = useState<DemoResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +19,6 @@ export function useDemo() {
     generation.current += 1;
     request.current?.abort();
     request.current = null;
-    setSelected(false);
     setStatus("idle");
     setResult(null);
     setError(null);
@@ -28,7 +26,7 @@ export function useDemo() {
   }, []);
 
   const run = useCallback(async () => {
-    if (!selected || request.current) return;
+    if (request.current) return;
     const current = ++generation.current;
     const controller = new AbortController();
     request.current = controller;
@@ -59,7 +57,7 @@ export function useDemo() {
     } finally {
       if (generation.current === current) request.current = null;
     }
-  }, [selected]);
+  }, []);
 
-  return { selected, select: () => setSelected(true), status, result, error, revision, run, reset };
+  return { status, result, error, revision, run, reset };
 }

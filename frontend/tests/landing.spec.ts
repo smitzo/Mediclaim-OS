@@ -7,13 +7,13 @@ test("landing page presents the product and leads into the demo", async ({ page 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Stop retyping claims\.\s*Start reviewing\s*them\./);
   const preview = page.getByRole("img", { name: /Product preview/ });
   await expect(preview).toBeVisible();
-  await expect(page.getByText("₹48,500").first()).toBeVisible();
-  await expect(page.getByRole("heading", { name: "One PDF, three specialists, one record." })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Patient & policy" })).toBeVisible();
-  await expect(page.getByRole("main").getByRole("link", { name: "Open workspace" })).toHaveAttribute("href", "/workspace");
-  await page.getByRole("main").getByRole("link", { name: "Run the demo" }).first().click();
+  await expect(page.getByText("₹48,500").filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What gets flagged" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Patient and policy" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Open workspace" }).first()).toHaveAttribute("href", "/workspace");
+  await page.getByRole("main").getByRole("link", { name: "Try a sample claim" }).first().click();
   await expect(page).toHaveURL(/\/demo$/);
-  await expect(page.getByRole("heading", { name: "Document Processor", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sample claim", exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -29,7 +29,7 @@ test("landing page fits narrow screens and honours reduced motion", async ({ pag
 test("landing intro video loads with a poster and stays paused under reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const section = page.getByRole("region", { name: "From claim PDF to JSON in 20 seconds." });
+  const section = page.getByRole("region", { name: "Watch the sample claim" });
   const video = section.locator("video");
   await video.scrollIntoViewIfNeeded();
   await expect(video).toHaveAttribute("poster", "/media/intro.jpg");
@@ -41,4 +41,19 @@ test("landing intro video loads with a poster and stays paused under reduced mot
   expect(await video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true);
   const poster = await page.request.get("/media/intro.jpg");
   expect(poster.ok()).toBe(true);
+});
+
+test("pages send security headers and load without policy violations", async ({ page }) => {
+  const violations: string[] = [];
+  page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) violations.push(message.text()); });
+  const response = await page.goto("/");
+  const headers = response!.headers();
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers["content-security-policy"]).toContain("object-src 'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  await page.goto("/demo");
+  await page.getByRole("button", { name: "Show extracted values" }).click();
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
+  expect(violations).toEqual([]);
 });
