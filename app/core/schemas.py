@@ -169,6 +169,8 @@ class ClaimState(BaseModel):
 
     # Errors collected during processing
     errors: Annotated[list[str], operator.add] = Field(default_factory=list)
+    # Pages with hidden text or text addressed to an AI; these always need a human
+    safety_findings: list["ValidationFinding"] = Field(default_factory=list)
     # Why a successful run still needs a human (text-rule fallback, cut context, ...)
     review_reasons: Annotated[list[str], operator.add] = Field(default_factory=list)
 

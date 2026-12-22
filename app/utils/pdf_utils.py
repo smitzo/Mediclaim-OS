@@ -8,12 +8,56 @@ Uses PyMuPDF (fitz).
 from __future__ import annotations
 import base64
 import logging
+from functools import wraps
+from threading import RLock
 import fitz  # PyMuPDF
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+# PyMuPDF is not thread-safe, and the agents and API requests run in threads.
+_PDF_LOCK = RLock()
+# Grey-level spread under a piece of text below which a reader cannot see it.
+_VISIBLE_CONTRAST = 16
 
 
+def _exclusive(function):
+    @wraps(function)
+    def locked(*args, **kwargs):
+        with _PDF_LOCK:
+            return function(*args, **kwargs)
+    return locked
+
+
+@_exclusive
+def find_hidden_text(pdf_bytes: bytes) -> dict[int, str]:
+    """Text that is in the PDF but not visible on the rendered page, by 0-indexed page.
+
+    White, transparent or covered text is read by software and by the model while a person sees
+    nothing. The page is rendered and each text span's area is checked for any contrast. Text laid
+    over a scan by OCR passes, because the scanned words show through.
+    """
+    hidden: dict[int, str] = {}
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for page in doc:
+            spans = [span for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
+                     for line in block.get("lines", []) for span in line["spans"] if len(span["text"].strip()) > 1]
+            if not spans: continue
+            pixmap = page.get_pixmap(colorspace=fitz.csGRAY, alpha=False)
+            samples, stride = pixmap.samples, pixmap.stride
+            found = []
+            for span in spans:
+                # Text coordinates ignore page rotation; the rendered page does not.
+                area = fitz.Rect(span["bbox"]) * page.rotation_matrix
+                left, right = max(0, int(area.x0)), min(pixmap.width, int(area.x1)+1)
+                top, bottom = max(0, int(area.y0)), min(pixmap.height, int(area.y1)+1)
+                rows = [samples[y*stride+left:y*stride+right] for y in range(top, bottom)] if right > left else []
+                if not rows or max(map(max, rows))-min(map(min, rows)) < _VISIBLE_CONTRAST:
+                    found.append(span["text"].strip())
+            if found: hidden[page.number] = " ".join(found)[:2000]
+    return hidden
+
+
+@_exclusive
 def get_page_count(pdf_bytes: bytes) -> int:
     """Return the total number of pages in the PDF."""
     with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
@@ -26,6 +70,7 @@ def get_page_count(pdf_bytes: bytes) -> int:
         return doc.page_count
 
 
+@_exclusive
 def render_selected_pages_to_base64(
     pdf_bytes: bytes,
     pages: list[int] | range | set[int],
@@ -52,6 +97,7 @@ def render_selected_pages_to_base64(
     return result
 
 
+@_exclusive
 def extract_page_texts(pdf_bytes: bytes) -> dict[int, str]:
     """
     Extract plain text from every page of a PDF.

@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from decimal import Decimal
 from typing import Any, Callable
 
-from app.agents.common import assigned_pages, call_model, doc_types_for, text_context
+from app.agents.common import assigned_pages, call_model, clean_payload, doc_types_for, text_context
+from app.core.config import settings
 from app.core.money import money
 from app.core.schemas import BillLineItem, ClaimState, ItemizedBillData
-from app.utils.llm_client import ProviderTransientError, provider_configured
+from app.utils.llm_client import ProviderTransientError, as_untrusted, provider_configured
 from app.utils.text_extractors import extract_bill_data_from_text
 
 logger = logging.getLogger(__name__)
@@ -73,7 +76,7 @@ def bill_agent(state: ClaimState) -> dict:
     if provider_configured():
         reasons: list[str] = []
         try:
-            documents = _documents(charge_pages, page_types, lambda page: _model_page(state, page, reasons))
+            documents = _documents(charge_pages, page_types, _model_pages(state, charge_pages, reasons).__getitem__)
             return _result(documents, "model", reasons)
         except ProviderTransientError:
             raise
@@ -95,10 +98,19 @@ def _model_page(state: ClaimState, page: int, reasons: list[str]) -> dict[str, A
     if truncated:
         reasons.append(f"itemized_bill: page {page + 1} text exceeded the model context budget")
     logger.info("[Bill Agent] Extracting page %d", page)
-    result = call_model(BILL_SYSTEM, f"Claim ID: {state.claim_id}\nPage: {page}\n\nPage text:\n{context}", state, [page], 2048)
-    if not isinstance(result, dict):
-        raise ValueError("Model output is not a JSON object.")
-    return result
+    return clean_payload(call_model(BILL_SYSTEM, f"Page: {page}\n\nPage text:\n{as_untrusted(context)}", state, [page], 2048))
+
+
+def _model_pages(state: ClaimState, pages: list[int], reasons: list[str]) -> dict[int, dict[str, Any]]:
+    """Extract pages side by side: each is an independent model call, and long bills have many."""
+    with ThreadPoolExecutor(max_workers=max(1, settings.provider_parallel_pages)) as pool:
+        # Each call runs in a copy of this context, which carries the claim's provider budget.
+        calls = {page: pool.submit(copy_context().run, _model_page, state, page, reasons) for page in pages}
+        try:
+            return {page: call.result() for page, call in calls.items()}
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
 
 
 def _result(documents: list[ItemizedBillData], method: str, reasons: list[str]) -> dict[str, Any]:

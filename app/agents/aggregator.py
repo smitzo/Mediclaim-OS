@@ -70,7 +70,7 @@ def aggregator(state: ClaimState) -> dict[str, Any]:
     # -----------------------------------------------------------------------
     doc_map = state.segregator_output.document_page_map if state.segregator_output else {}
     evidence = build_evidence(extracted_data, state.page_texts, doc_map, state.extraction_methods)
-    findings = validate_claim(extracted_data, evidence)
+    findings = [*state.safety_findings, *validate_claim(extracted_data, evidence)]
     quality = quality_summary(extracted_data, evidence)
     quality["review_reasons"] = _unique_errors(state.review_reasons)
     quality["requires_review"] = quality["requires_review"] or bool(findings) or bool(quality["review_reasons"])

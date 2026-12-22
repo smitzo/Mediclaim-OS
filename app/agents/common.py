@@ -44,8 +44,18 @@ def call_model(system_prompt: str, prompt: str, state: ClaimState, pages: list[i
     return call_llm_json(system_prompt, build_vision_message(prompt, images), max_tokens=max_tokens)
 
 
-def model_fields(model_cls, payload: Any) -> dict[str, Any]:
-    """Keep only keys the target schema declares; the model may add stray keys."""
+def clean_payload(payload: Any) -> dict[str, Any]:
+    """Bound the free-form part of a model reply. `derived_fields` is ours: it exempts a value from
+    the evidence check, so a document must not be able to set it through the model."""
     if not isinstance(payload, dict):
         raise ValueError("Model output is not a JSON object.")
+    extra = payload.get("extra_fields")
+    kept = {str(key)[:80]: value if value is None or isinstance(value, (int, float, bool)) else str(value)[:500]
+            for key, value in (extra if isinstance(extra, dict) else {}).items() if key != "derived_fields"}
+    return {**payload, "extra_fields": dict(list(kept.items())[:10])}
+
+
+def model_fields(model_cls, payload: Any) -> dict[str, Any]:
+    """Keep only keys the target schema declares; the model may add stray keys."""
+    payload = clean_payload(payload)
     return {key: value for key, value in payload.items() if key in model_cls.model_fields}

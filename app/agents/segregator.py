@@ -12,9 +12,10 @@ from app.core.schemas import (
     SegregatorOutput,
     DOCUMENT_TYPES,
 )
+from app.services.document_safety import inspect_pages
 from app.services.provider_budget import ProviderBudgetExceeded
-from app.utils.llm_client import ProviderNotConfigured, ProviderTransientError, build_vision_message, call_llm_json, call_llm_json_text_only, provider_configured
-from app.utils.pdf_utils import extract_page_texts, get_page_count, render_selected_pages_to_base64
+from app.utils.llm_client import ProviderNotConfigured, ProviderTransientError, as_untrusted, build_vision_message, call_llm_json, call_llm_json_text_only, provider_configured
+from app.utils.pdf_utils import extract_page_texts, find_hidden_text, get_page_count, render_selected_pages_to_base64
 
 logger = logging.getLogger(__name__)
 SEGREGATOR_CHUNK_SIZE = 4
@@ -76,6 +77,10 @@ def segregator_agent(state: ClaimState) -> ClaimState:
     state.page_texts = page_texts
     logger.info("[Segregator] Extracted text from %d pages", len(page_texts))
 
+    safety_findings = inspect_pages(page_texts, find_hidden_text(pdf_bytes))
+    if safety_findings:
+        logger.warning("[Segregator] %d page(s) contain hidden or instruction-like text", len(safety_findings))
+
     errors: list[str] = []
     review_reasons: list[str] = []
     use_model = provider_configured()
@@ -125,13 +130,13 @@ def segregator_agent(state: ClaimState) -> ClaimState:
 
     for chunk in unresolved_chunks:
         try:
-            result.extend(_classify_chunk(state.claim_id, chunk, page_texts, page_images))
+            result.extend(_classify_chunk(chunk, page_texts, page_images))
         except Exception as exc:
             if isinstance(exc, ProviderTransientError): raise
             logger.error("[Segregator] Chunk classification failed for pages %s", chunk)
             # If a chunk fails, retry page-by-page so one bad response does not ruin the whole PDF.
             errors.append("Page classification unavailable.")
-            result.extend(_classify_pages_individually(state.claim_id, chunk, page_texts, page_images, errors))
+            result.extend(_classify_pages_individually(chunk, page_texts, page_images, errors))
 
     result = sorted(result, key=lambda item: item["page_number"])
 
@@ -174,21 +179,20 @@ def segregator_agent(state: ClaimState) -> ClaimState:
         "segregator_output": state.segregator_output,
         "errors": errors,
         "review_reasons": review_reasons,
+        "safety_findings": safety_findings,
     }
 
 
 def _classify_chunk(
-    claim_id: str,
     chunk: list[int],
     page_texts: dict[int, str],
     page_images: dict[int, str],
 ) -> list[dict]:
     logger.info("[Segregator] Classifying chunk pages %s", chunk)
     prompt = (
-        f"Claim ID: {claim_id}\n"
         f"Pages in this chunk: {chunk}\n\n"
         "Classify each page into exactly one document type and preserve the original page_number values.\n\n"
-        f"Page text:\n{_build_text_context(chunk, page_texts)}\n\n"
+        f"Page text:\n{as_untrusted(_build_text_context(chunk, page_texts))}\n\n"
         f"Return the JSON object with a \"pages\" array of exactly {len(chunk)} entries."
     )
 
@@ -220,7 +224,6 @@ def _classify_chunk(
 
 
 def _classify_pages_individually(
-    claim_id: str,
     pages: list[int],
     page_texts: dict[int, str],
     page_images: dict[int, str],
@@ -229,7 +232,7 @@ def _classify_pages_individually(
     results: list[dict] = []
     for page in pages:
         try:
-            page_result = _classify_chunk(claim_id, [page], page_texts, page_images)
+            page_result = _classify_chunk([page], page_texts, page_images)
             if page_result:
                 results.extend(page_result)
                 continue
@@ -261,8 +264,8 @@ def _normalize_chunk_result(chunk: list[int], chunk_result: list[dict]) -> list[
         normalized.append({
             "page_number": page,
             "document_type": doc_type,
-            "confidence": entry.get("confidence", "medium"),
-            "description": entry.get("description", "LLM classification"),
+            "confidence": entry.get("confidence") if entry.get("confidence") in {"high", "medium", "low"} else "medium",
+            "description": str(entry.get("description") or "")[:160],
         })
 
     return normalized

@@ -6,7 +6,7 @@ import logging
 
 from app.agents.common import assigned_pages, call_model, doc_types_for, model_fields, text_context
 from app.core.schemas import ClaimState, IdentityData
-from app.utils.llm_client import ProviderTransientError, provider_configured
+from app.utils.llm_client import ProviderTransientError, as_untrusted, provider_configured
 from app.utils.text_extractors import extract_identity_data_from_text
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ def id_agent(state: ClaimState) -> dict:
     reasons = ["identity: page text exceeded the model context budget"] if truncated else []
     errors: list[str] = []
     if provider_configured():
-        prompt = f"Claim ID: {state.claim_id}\nPages: {pages}\n\nPage text:\n{context}"
+        prompt = f"Pages: {pages}\n\nPage text:\n{as_untrusted(context)}"
         try:
             result = call_model(ID_AGENT_SYSTEM, prompt, state, pages, max_tokens=1024)
             identity = IdentityData(**model_fields(IdentityData, result))

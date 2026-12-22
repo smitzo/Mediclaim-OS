@@ -223,6 +223,7 @@ class ClaimStorage:
 
     def save_review(self, job_id, tenant_id, payload):
         from app.services.review import corrected_result, approval_allowed
+        from app.services.document_safety import SUSPICIOUS_TEXT
         from app.services.validation import validate_claim
         with self.db.transaction() as connection:
             job = self._job(connection, job_id, tenant_id, lock=True)
@@ -239,7 +240,8 @@ class ClaimStorage:
                     raise HTTPException(status_code=422, detail="Reopen a completed review before changing its decision.")
             original = ClaimResponse(**result["data"])
             corrected = corrected_result(original.extracted_data, payload.corrected_data)
-            findings = validate_claim(corrected, original.field_evidence)
+            # Correcting fields does not make a suspicious page trustworthy; the reviewer acknowledges it.
+            findings = [*(item for item in original.validation_findings if item.code == SUSPICIOUS_TEXT), *validate_claim(corrected, original.field_evidence)]
             if payload.status == "approved": approval_allowed(findings, payload.acknowledged_findings, payload.notes)
             if payload.status == "corrected" and not payload.corrected_data:
                 raise HTTPException(status_code=422, detail="Corrected status requires field corrections.")

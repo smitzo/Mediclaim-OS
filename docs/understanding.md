@@ -18,9 +18,20 @@ Classification answers “what kind of page is this?” Extraction answers “wh
 
 With OpenAI or Gemini configured, the specialists call the selected provider even when regex could fill all required fields. An earlier extractor accepted a plausible amount of 3,138.50 for the specimen bill whose total was 2,43,200.25. Checking that a field was populated could never catch that error.
 
-The identity and discharge calls receive page-labelled text from their assigned pages. Billing makes one call per charge page. Each call can include up to 24,000 characters of context. Truncation adds a review reason. If any assigned page has fewer than 80 characters of stripped text, the extraction helper includes images for that call. Prompts ask for printed values and use `null` for absent fields, so a missing payment remains distinguishable from a printed zero. See the [shared extraction helpers](../app/agents/common.py).
+The identity and discharge calls receive page-labelled text from their assigned pages. Billing makes one call per charge page, up to four at a time (`PROVIDER_PARALLEL_PAGES`). Each call can include up to 24,000 characters of context. Truncation adds a review reason. If any assigned page has fewer than 80 characters of stripped text, the extraction helper includes images for that call. Prompts ask for printed values and use `null` for absent fields, so a missing payment remains distinguishable from a printed zero. See the [shared extraction helpers](../app/agents/common.py).
 
 Missing credentials take the text-rule path without spending provider budget. An unusable model response can also trigger text fallback, with a stage error recorded. Fallback records the extraction method as `text` and requests human review. Transient provider failures have a separate retry path described in the [system design](system-design.md).
+
+### Documents that try to steer the model
+
+A claim PDF is written by someone with an interest in the outcome, so its text is treated as hostile input. Several independent layers apply:
+
+- Page text is fenced with a random code its author cannot know, and the system prompt says nothing inside the fence is an instruction. Claim IDs and filenames never enter a prompt.
+- The model has no tools and no access to other claims. The worst a manipulated reply can do is misstate this claim's fields.
+- Values still need evidence on their source page and still have to reconcile. The model cannot set the `derived_fields` marker that exempts a calculated total from the evidence check.
+- Text that is present in the file but invisible on the page (white, transparent or covered) would pass an evidence check, because the text layer really contains it. Each page is therefore rendered, and text without visible contrast is reported. Wording addressed to an AI system is reported too.
+
+A reported page adds a `suspicious_text` finding. The claim needs review, and approval requires a reviewer to acknowledge the finding with notes. The wording check is a pattern list and will miss novel phrasing or instructions inside an image. For those, the evidence and reconciliation checks remain. See the [safety checks](../app/services/document_safety.py).
 
 ## 3. Reconstruct each billing document
 

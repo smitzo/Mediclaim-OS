@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     # In-call retries for provider 429/5xx before the attempt fails (and is retried as a whole)
     provider_retry_attempts: int = 2
     provider_max_output_tokens: int = 16000
+    # Billing pages of one claim sent to the provider at the same time
+    provider_parallel_pages: int = 4
     # The base budget grows with page count, since billing pages are extracted one call each
     provider_calls_per_page: int = 1
     provider_output_tokens_per_page: int = 2048

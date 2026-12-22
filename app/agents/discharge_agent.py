@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.agents.common import assigned_pages, call_model, doc_types_for, model_fields, text_context
+from app.agents.common import assigned_pages, call_model, clean_payload, doc_types_for, model_fields, text_context
 from app.core.schemas import ClaimState, DischargeSummaryData
-from app.utils.llm_client import ProviderTransientError, provider_configured
+from app.utils.llm_client import ProviderTransientError, as_untrusted, provider_configured
 from app.utils.text_extractors import extract_discharge_data_from_text
 
 logger = logging.getLogger(__name__)
@@ -54,9 +54,9 @@ def discharge_agent(state: ClaimState) -> dict:
                     if truncated:
                         reasons.append(f"discharge_summary: {purpose} text exceeded the model context budget")
                     logger.info("[Discharge Agent] Extracting %s from pages %s", purpose, group_pages)
-                    prompt = (f"Claim ID: {state.claim_id}\nDocument group: {purpose}\nPages: {group_pages}\n\n"
-                              f"Page text:\n{context}")
-                    merged = _merge_discharge_payloads(merged, call_model(DISCHARGE_SYSTEM, prompt, state, group_pages, 1536))
+                    prompt = (f"Document group: {purpose}\nPages: {group_pages}\n\n"
+                              f"Page text:\n{as_untrusted(context)}")
+                    merged = _merge_discharge_payloads(merged, clean_payload(call_model(DISCHARGE_SYSTEM, prompt, state, group_pages, 1536)))
             discharge = DischargeSummaryData(**model_fields(DischargeSummaryData, merged))
             logger.info("[Discharge Agent] Extraction complete | prescriptions=%d", len(discharge.prescriptions))
             return {"discharge_data": discharge, "extraction_methods": {"discharge_summary": "model"}, "review_reasons": reasons}
