@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Header, HTTPException
 import hmac
@@ -25,7 +26,24 @@ def configure_logging() -> None:
 
 configure_logging()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    dispatcher = None
+    if settings.embedded_dispatcher:
+        from app.workers.dispatcher import EmbeddedDispatcher
+
+        dispatcher = EmbeddedDispatcher()
+        dispatcher.start()
+    try:
+        yield
+    finally:
+        if dispatcher is not None:
+            dispatcher.stop()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Claim Processing Pipeline",
     description=(
         "AI-powered medical claim PDF processing using LangGraph multi-agent orchestration. "

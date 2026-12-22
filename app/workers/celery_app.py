@@ -24,4 +24,6 @@ celery_app.conf.update(
     task_time_limit=settings.task_time_limit_seconds,
     worker_prefetch_multiplier=1,
     task_acks_late=True,
+    # Results are committed to SQL by the task; storing them in Redis only uses broker memory.
+    task_ignore_result=True,
 )

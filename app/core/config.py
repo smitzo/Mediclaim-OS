@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     provider_calls_per_page: int = 1
     provider_output_tokens_per_page: int = 2048
     task_time_limit_seconds: int = 60 * 60
+    # Run the outbox dispatcher as a thread of the API process (single-container hosts)
+    embedded_dispatcher: bool = False
 
     @model_validator(mode="after")
     def production_security(self):

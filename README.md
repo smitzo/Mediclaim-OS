@@ -34,3 +34,13 @@ To follow the implementation in Git, read `ae8d912` for model-first extraction, 
 | How do we catch extraction regressions? | [Realistic specimen evaluator](scripts/evaluate_realistic.py), [CI checks](.github/workflows/quality.yml) |
 
 The evaluation uses fictional claims with labelled ground truth. Customer acceptance thresholds and additional checks are tracked in the [operating guide](docs/OPERATIONS.md).
+
+## Deploy a free demo
+
+`render.yaml` runs the API, one Celery worker and the outbox dispatcher (a thread of the API) in one free Render web service, started by `scripts/render_start.sh`. It is a demo: SQLite, accounts and uploaded PDFs live on the container's temporary disk and are cleared whenever the service restarts or sleeps. Uploads are capped at 4 MB.
+
+1. **Queue:** reuse an existing Render Key Value in the same workspace and region (Singapore). Copy its *internal* URL and give this app database numbers no other app on it uses, e.g. `redis://red-xxxx:6379/2` for `CELERY_BROKER_URL` and `/3` for `CELERY_RESULT_BACKEND`. Two Celery apps on one database number take each other's tasks.
+2. **Render:** *New → Blueprint*, select this repository, and enter the two queue URLs, `OPENAI_API_KEY` and `ALLOWED_ORIGINS` (the Vercel site origin, e.g. `https://mediclaim-os.vercel.app`; sign-in and uploads from any other origin are refused).
+3. **Check:** `curl https://mediclaim-os-api.onrender.com/health/ready` reports `database`, `broker` and `documents` as `ok`.
+
+Optional: set `DATABASE_URL` to a PostgreSQL URL (`postgresql+psycopg://…`) to keep accounts and results across restarts; the start script migrates it first. PDFs still stay on the temporary disk unless `DOCUMENT_STORE=s3` is configured.
