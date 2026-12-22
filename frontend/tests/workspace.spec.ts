@@ -10,7 +10,7 @@ const pdf = readFile("public/demo/sample-medical-claim.pdf");
 /** A stand-in for the API that keeps claims in memory and records every request. */
 async function mockApi(page: Page, { jobs = [] as Job[], role = "administrator", demo = false, signedIn = true } = {}) {
   const api = {
-    jobs, signedIn, writes: [] as string[], lists: [] as URLSearchParams[], uploads: [] as string[], keys: [] as string[],
+    jobs, signedIn, writes: [] as string[], lists: [] as URLSearchParams[], uploads: [] as string[], keys: [] as string[], zones: [] as string[],
     override: undefined as ((route: Route, path: string, method: string) => Promise<boolean>) | undefined,
     reviews: {} as Record<string, Record<string, unknown>>,
   };
@@ -35,6 +35,14 @@ async function mockApi(page: Page, { jobs = [] as Job[], role = "administrator",
       const states: Record<string, number> = {};
       api.jobs.forEach((item) => { states[stateOf(item)] = (states[stateOf(item)] ?? 0) + 1; });
       return json({ total: api.jobs.length, states });
+    }
+    if (path === "/claims/overview") {
+      api.zones.push(url.searchParams.get("timezone") ?? "");
+      return json({
+        received: Array.from({ length: 14 }, (_, index) => ({ date: `2026-12-${String(index + 7).padStart(2, "0")}`, claims: index === 13 ? api.jobs.length : 0 })),
+        review_reasons: api.jobs.some((item) => stateOf(item) === "needs_review") ? [{ code: "total_mismatch", claims: 1 }] : [],
+        oldest_waiting: api.jobs.filter((item) => stateOf(item) === "needs_review").slice(0, 5),
+      });
     }
     if (path === "/claims" && method === "GET") {
       api.lists.push(url.searchParams);
@@ -83,7 +91,7 @@ const file = (name: string, size = 100) => ({ name, mimeType: "application/pdf",
 
 test("several status filters combine and search stays applied", async ({ page }) => {
   const api = await mockApi(page, { jobs: [job(1, "failed"), job(2, "partial"), job(3, "succeeded"), job(4, "succeeded", { review_required: true })] });
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   await expect(page.getByRole("status").filter({ hasText: "1–4 of 4" })).toBeVisible();
   await filter(page, "Failed").click();
   await filter(page, "Needs review").click();
@@ -101,7 +109,7 @@ test("several status filters combine and search stays applied", async ({ page })
 
 test("selection spans pages and exports CSV without formulas", async ({ page }) => {
   await mockApi(page, { jobs: Array.from({ length: 12 }, (_, index) => job(index + 1, index === 0 ? "failed" : "succeeded")) });
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   const all = page.getByRole("checkbox", { name: "Select every claim on this page" });
   await page.getByRole("checkbox", { name: "Select claim CLM-2", exact: true }).check();
   expect(await all.evaluate((input: HTMLInputElement) => input.indeterminate)).toBe(true);
@@ -129,7 +137,7 @@ test("bulk delete asks first and names the claim that failed", async ({ page }) 
     await route.fulfill({ status: 503, body: "<html>Bad gateway</html>", contentType: "text/html", headers: { "Access-Control-Allow-Origin": new URL(page.url()).origin, "Access-Control-Allow-Credentials": "true" } });
     return true;
   };
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   await page.getByRole("checkbox", { name: "Select claim CLM-1" }).check();
   await page.getByRole("checkbox", { name: "Select claim CLM-2" }).check();
   await page.getByRole("button", { name: "Delete (2)" }).click();
@@ -144,15 +152,16 @@ test("bulk delete asks first and names the claim that failed", async ({ page }) 
 
 test("roles hide actions the server would refuse", async ({ page }) => {
   await mockApi(page, { role: "reviewer", jobs: [job(1, "failed")] });
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   await page.getByRole("checkbox", { name: "Select claim CLM-1" }).check();
   await expect(page.getByRole("button", { name: /^(Delete|Retry)/ })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Upload claims" })).toHaveCount(0);
+  await page.goto("/workspace#upload");
+  await expect(page.getByLabel("Claim PDFs")).toHaveCount(0);
 });
 
 test("refreshing while claims run keeps filters, selection and unsaved corrections", async ({ page }) => {
   const api = await mockApi(page, { jobs: [job(1, "succeeded", { review_required: true }), job(2, "processing")] });
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   await filter(page, "Needs review").click();
   await page.getByRole("checkbox", { name: "Select claim CLM-1" }).check();
   await page.getByRole("button", { name: "Open claim CLM-1" }).click();
@@ -162,9 +171,7 @@ test("refreshing while claims run keeps filters, selection and unsaved correctio
   const before = api.lists.length;
   await expect.poll(() => api.lists.length, { timeout: 12000 }).toBeGreaterThan(before + 1);
   await expect(page.getByLabel("Policy number", { exact: true })).toHaveValue("POL-77");
-  await expect(filter(page, "Needs review")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("checkbox", { name: "Select claim CLM-1" })).toBeChecked();
-  await page.getByRole("button", { name: "Close claim" }).click();
+  await page.getByRole("button", { name: "Back to claims" }).click();
   await expect(page.getByRole("dialog")).toContainText("Discard unsaved changes?");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await page.getByLabel("Decision").selectOption("corrected");
@@ -172,12 +179,15 @@ test("refreshing while claims run keeps filters, selection and unsaved correctio
   await expect(page.getByText("Review saved.")).toBeVisible();
   expect(api.reviews["job-1"].corrected_data).toMatchObject({ identity: { policy_number: "POL-77" } });
   expect(Object.keys(api.reviews["job-1"].corrected_data as object)).toEqual(["identity"]);
+  await page.getByRole("button", { name: "Back to claims" }).click();
+  await expect(filter(page, "Needs review")).toHaveAttribute("aria-pressed", "true");
   await expect(filter(page, "Done")).toContainText("1");
+  await expect(page.getByRole("region", { name: "Actions for selected claims" })).toContainText("1 selected");
 });
 
 test("an open claim shows its result when processing finishes", async ({ page }) => {
   const api = await mockApi(page, { jobs: [job(1, "processing")] });
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   await page.getByRole("button", { name: "Open claim CLM-1" }).click();
   await expect(page.getByText("Reading the PDF.")).toBeVisible();
   api.jobs[0].status = "succeeded";
@@ -189,8 +199,9 @@ test("a slow result for one claim never replaces the claim opened after it", asy
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   api.override = async (_route, path) => { if (path === "/claims/job-1/result") await gate; return false; };
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   await page.getByRole("button", { name: "Open claim CLM-1" }).click();
+  await page.getByRole("button", { name: "Back to claims" }).click();
   await page.getByRole("button", { name: "Open claim CLM-2" }).click();
   await expect(page.getByRole("heading", { name: "Compare with the PDF" })).toBeVisible();
   release();
@@ -201,7 +212,7 @@ test("a slow result for one claim never replaces the claim opened after it", asy
 
 test("uploads send one request per file and explain each refusal", async ({ page }) => {
   const api = await mockApi(page);
-  await page.goto("/workspace");
+  await page.goto("/workspace#upload");
   await expect(page.getByText("One PDF per claim, up to 4 MB and 40 pages.")).toBeVisible();
   await page.getByLabel("Claim PDFs").setInputFiles([file("good.pdf"), file("encrypted.pdf"), file("large.pdf", 4194305), file("notes.txt")]);
   const files = page.getByRole("list", { name: "Files to upload" });
@@ -210,7 +221,6 @@ test("uploads send one request per file and explain each refusal", async ({ page
   await page.getByRole("button", { name: "Upload 2 claims" }).click();
   await expect(files.getByRole("listitem").filter({ hasText: "encrypted.pdf" })).toContainText("Uploaded file is not a valid supported PDF.");
   await expect(files.getByRole("listitem").filter({ hasText: "good.pdf" })).toContainText("Uploaded");
-  await expect(page.getByRole("rowheader", { name: /good/ })).toBeVisible();
   expect(api.uploads).toEqual(["good.pdf"]);
   expect(new Set(api.keys).size).toBe(2);
   const refusedKey = api.keys[1];
@@ -218,35 +228,94 @@ test("uploads send one request per file and explain each refusal", async ({ page
   await page.getByRole("button", { name: "Upload 1 claim" }).click();
   await expect.poll(() => api.keys.length).toBe(3);
   expect(api.keys).toContain(refusedKey);
+  await page.getByRole("button", { name: "View claims" }).click();
+  await expect(page.getByRole("rowheader", { name: /good/ })).toBeVisible();
 });
 
-test("the sample workspace is read-only and never writes", async ({ page }) => {
+test("signing in as demo shows the demo workspace and never writes", async ({ page }) => {
   const api = await mockApi(page, { demo: true, signedIn: false });
   await page.goto("/workspace");
-  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
-  // The one-click button exists only in builds with NEXT_PUBLIC_DEMO_ENABLED=true.
-  const oneClick = page.getByRole("button", { name: "Open sample workspace" });
-  if (await oneClick.isVisible()) await oneClick.click();
-  else {
-    await page.getByLabel("Username").fill("demo");
-    await page.getByLabel("Password").fill("demo");
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  }
-  await expect(page.getByText("Sample data, read-only.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open the demo workspace" })).toHaveAttribute("href", "/demo");
+  await page.getByLabel("Username").fill("demo");
+  await page.getByLabel("Password").fill("demo");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("These claims are fictional.")).toBeVisible();
+  await page.goto("/workspace#claims");
   await expect(page.getByText("1–10 of 24")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Upload claims" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^(Retry|Delete)/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(Retry|Delete|Upload)/ })).toHaveCount(0);
   await filter(page, "Needs review").click();
   await filter(page, "Incomplete").click();
   await page.getByRole("checkbox", { name: "Select every claim on this page" }).check();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: /^Export JSON/ }).click();
   expect(JSON.parse(await readFile((await (await download).path())!, "utf8")).length).toBeGreaterThan(5);
-  await page.getByRole("button", { name: /^Open claim/ }).first().click();
-  await expect(page.getByText("Check before using this claim")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save review" })).toHaveCount(0);
   expect(api.writes).toEqual(["POST /auth/sign-in"]);
-  expect(api.lists).toEqual([]);
+  expect([...api.lists, ...api.zones]).toEqual([]);
+});
+
+test("the overview counts claims and leads to the ones that need work", async ({ page }) => {
+  const api = await mockApi(page, { jobs: [job(1, "failed"), job(2, "succeeded"), job(3, "succeeded", { review_required: true })] });
+  await page.goto("/workspace");
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByText("Charges do not match the total")).toBeVisible();
+  await expect(page.getByRole("row", { name: "20 December 2026 3" })).toBeAttached();
+  expect(api.zones[0]).toBeTruthy();
+  await page.getByRole("button", { name: /^Incomplete or failed/ }).click();
+  await expect(page).toHaveURL(/#claims\/partial,failed$/);
+  await expect(page.getByText("1–1 of 1")).toBeVisible();
+  await page.goBack();
+  await page.getByRole("button", { name: "Review claim CLM-3" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "CLM-3" })).toBeFocused();
+});
+
+test("an empty workspace offers the first upload", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/workspace");
+  await expect(page.getByRole("heading", { name: "No claims yet" })).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "Upload claims" }).click();
+  await expect(page.getByLabel("Claim PDFs")).toBeAttached();
+  await expect(page.getByRole("heading", { level: 1, name: "Upload claims" })).toBeVisible();
+});
+
+test("links open a claim directly and Back asks before losing changes", async ({ page }) => {
+  await mockApi(page, { jobs: [job(1, "succeeded", { review_required: true })] });
+  await page.goto("/workspace#claims");
+  await page.getByRole("button", { name: "Open claim CLM-1" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "CLM-1" })).toBeVisible();
+  await page.getByLabel("Policy number", { exact: true }).fill("POL-9");
+  await page.goBack();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/#claim\/job-1$/);
+  await expect(page.getByLabel("Policy number", { exact: true })).toHaveValue("POL-9");
+  await page.goBack();
+  await page.getByRole("dialog").getByRole("button", { name: /Discard/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Claims" })).toBeVisible();
+  await expect(page).toHaveURL(/#claims$/);
+  await page.goto("/workspace#claim/missing");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Claim job not found.");
+});
+
+test("signing out clears the open claim from the address", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await mockApi(page, { jobs: [job(1, "succeeded")] });
+  await page.goto("/workspace#claim/job-1");
+  await expect(page.getByRole("heading", { level: 1, name: "CLM-1" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+  await expect(page).toHaveURL(/\/workspace$/);
+});
+
+test("the menu works on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockApi(page, { jobs: [job(1, "failed"), job(2, "succeeded")] });
+  await page.goto("/workspace");
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Menu" });
+  await expect(menu.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+  await menu.getByRole("link", { name: /Failed/ }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByText("1–1 of 1")).toBeVisible();
 });
 
 test("sign-in explains a gateway error and refreshes a stale token once", async ({ page }) => {
@@ -266,14 +335,14 @@ test("sign-in explains a gateway error and refreshes a stale token once", async 
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("The server is starting up");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Claims", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   expect(attempts).toBe(3);
 });
 
 test("workspace fits a 390 pixel screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockApi(page, { jobs: [job(1, "succeeded", { review_required: true, claim_id: "CLM-2026-A-VERY-LONG-CLAIM-IDENTIFIER-000001" }), job(2, "failed")] });
-  await page.goto("/workspace");
+  await page.goto("/workspace#claims");
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   await page.getByRole("checkbox", { name: "Select every claim on this page" }).check();
   expect(await fits()).toBe(true);

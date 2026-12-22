@@ -1,6 +1,6 @@
 # System design
 
-The authenticated workspace accepts a PDF, tracks the work independently of the browser session, and keeps the extraction and subsequent review as separate records. The public demo serves its PDF and prepared JSON from the frontend. The diagram follows a real upload.
+The authenticated workspace accepts a PDF, tracks the work independently of the browser session, and keeps the extraction and subsequent review as separate records. The public demo at `/demo` is the same workspace with fictional claims held in the browser tab; it never calls the API. The diagram follows a real upload.
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
 | SQLAlchemy database | Tenants and memberships, hashed sessions, job metadata, idempotency keys, enqueue intents, worker attempts, result versions, review state, audit and metrics. Native development defaults to SQLite at `DATA_DIR/claims.sqlite3`. Compose uses PostgreSQL and runs Alembic migrations. |
 | Document store | Original PDFs. The local adapter uses `DATA_DIR/documents`. Compose mounts a named volume shared by the backend services. `DOCUMENT_STORE=database` keeps PDFs in PostgreSQL for hosts without a persistent disk; it suits small upload limits, because PDFs then share the database's storage quota and backups. An S3 adapter implements the same interface. The server generates object keys and verifies the stored checksum when reading a claim. |
 | Redis | Celery broker. Task results are not stored in it. The claims API reads the extraction from the SQL result record. |
-| Next.js | Serves the landing page, the prepared demo and the workspace. The workspace submits PDFs and polls the API for job metadata before fetching results and review state. |
+| Next.js | Serves the landing page, the in-browser demo and the workspace. The workspace submits PDFs and polls the API for job metadata before fetching results and review state. |
 
 See the [records schema](../app/db/schema_v1.py), [document adapters](../app/services/documents.py) and [Compose topology](../docker-compose.yml).
 
@@ -56,6 +56,6 @@ The parallel specialists share a claim-level reservation budget. For a PDF with 
 
 ## Result ownership and review
 
-The worker writes extraction versions. A human review refers to a specific result version and has a separate review version. The client submits both when it saves. If another reviewer saved first, or a new extraction superseded that result, the API returns HTTP 409 so the reviewer can reload. Corrections are schema-checked, validation runs again, and approval requires resolving blocking findings and acknowledging remaining warnings or errors with notes. The server records the authenticated reviewer and the decision in the audit history. See the [correction and approval rules](../app/services/review.py).
+The worker writes extraction versions. Stored results leave out empty evidence values and the two per-field summaries that follow from the evidence; the API rebuilds them when it [reads a result](../app/services/storage.py). A human review refers to a specific result version and has a separate review version. The client submits both when it saves. If another reviewer saved first, or a new extraction superseded that result, the API returns HTTP 409 so the reviewer can reload. Corrections are schema-checked, validation runs again, and approval requires resolving blocking findings and acknowledging remaining warnings or errors with notes. The server records the authenticated reviewer and the decision in the audit history. See the [correction and approval rules](../app/services/review.py).
 
 For a concrete trace of page routing, per-document billing, evidence and status, read [How a claim becomes a reviewed result](understanding.md). For local startup, inspection and tests, use the [development guide](development.md).

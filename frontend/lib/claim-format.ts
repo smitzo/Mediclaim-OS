@@ -30,6 +30,23 @@ export const sectionLabels: Record<string, string> = {
   classification: "Page sorting",
 };
 
+/** What each check found, as shown in charts and lists. */
+export const findingLabels: Record<string, string> = {
+  required_field_missing: "Required value missing",
+  unsupported_field: "Value not found in the PDF",
+  patient_mismatch: "Different patients",
+  policy_mismatch: "Different policy numbers",
+  ambiguous_date: "Unclear date",
+  date_order: "Admission after discharge",
+  invalid_bill_schema: "Unreadable bill amounts",
+  line_sum_mismatch: "Charges do not match the subtotal",
+  total_mismatch: "Charges do not match the total",
+  duplicate_charge: "Charge listed twice",
+  payment_mismatch: "Payments do not match the total",
+  negative_amount: "Negative amount",
+  suspicious_text: "Hidden or suspicious text",
+};
+
 const fieldLabels: Record<string, string> = {
   mrn: "Hospital record number",
   id_number: "ID number",

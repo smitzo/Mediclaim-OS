@@ -18,3 +18,15 @@ def test_deletion_fences_worker_and_restore_respects_latest_ledger(client, tmp_p
     restored = restore_backup(backup, tmp_path/"restored", deletion_ledger(routes.storage))
     assert restored.list_jobs() == []
     assert not list((tmp_path/"restored/documents").rglob("*.pdf"))
+
+
+def test_restore_returns_every_document_and_refuses_damage(client, tmp_path, pdf_bytes):
+    import pytest
+    _, owner = login(client)
+    job = routes.storage.create_job("kept", "fixture.pdf", pdf_bytes, 1, owner["tenant_id"])
+    backup = tmp_path/"backup"
+    create_backup(routes.storage, backup)
+    restored = restore_backup(backup, tmp_path/"restored", [])
+    assert restored.read_pdf(job.job_id) == pdf_bytes and restored.find_jobs(limit=0) == ([], 1)
+    next((backup/"documents").rglob("*.pdf")).write_bytes(b"%PDF damaged")
+    with pytest.raises(ValueError, match="document checksum"): restore_backup(backup, tmp_path/"damaged", [])

@@ -11,7 +11,7 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open [the public demo](http://localhost:3000/demo) and click **Show extracted values**. The PDF, page previews and matching JSON ship with the frontend. To upload a different PDF, open [the workspace](http://localhost:3000/workspace) after starting a backend and register a local company account. Use `localhost` for both services so the browser sends the session cookies correctly. The frontend defaults to `http://localhost:8000`. For a custom API address, set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and restart Next.js.
+Open [the public demo](http://localhost:3000/demo) to see the dashboard with fictional claims. You can review and export them; changes stay in the tab and reset on reload. It needs no backend. To upload a different PDF, open [the workspace](http://localhost:3000/workspace) after starting a backend and register a local company account. Use `localhost` for both services so the browser sends the session cookies correctly. The frontend defaults to `http://localhost:8000`. For a custom API address, set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and restart Next.js.
 
 ## Option A — run the backend with Docker Compose
 
@@ -213,7 +213,7 @@ Read the field and page scores alongside the count of silent wrong answers. The 
 
 ## Run the frontend tests
 
-Install frontend dependencies as in the first section. Playwright starts the built Next.js app on port 3210 and exercises the landing page and prepared demo at desktop and mobile sizes. Build before running the browser tests.
+Install frontend dependencies as in the first section. Playwright starts the built Next.js app on port 3210 and exercises the landing page, the demo and the workspace at desktop and mobile sizes. Build before running the browser tests.
 
 ```bash
 npm --prefix frontend run typecheck

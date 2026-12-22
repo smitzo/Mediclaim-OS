@@ -1,7 +1,7 @@
 import Image from "next/image";
 import { CheckCircle2 } from "lucide-react";
 import fixture from "@/public/demo/sample-claim.json";
-import { formatDemoDate, formatInr } from "@/lib/demo-format";
+import { formatMoney, formatPrintedDate } from "@/lib/claim-format";
 
 const { identity, discharge_summary: stay, itemized_bill: bill } = fixture.result.extracted_data;
 
@@ -9,9 +9,9 @@ const rows: Array<{ label: string; value: string; page: number; linked?: boolean
   { label: "Patient", value: identity.patient_name, page: 1 },
   { label: "Policy", value: identity.policy_number, page: 1 },
   { label: "Hospital", value: stay.hospital_name, page: 2 },
-  { label: "Stay", value: `${formatDemoDate(stay.admission_date).replace(/ \d{4}$/, "")} – ${formatDemoDate(stay.discharge_date)}`, page: 2 },
+  { label: "Stay", value: `${formatPrintedDate(stay.admission_date).replace(/ \d{4}$/, "")} – ${formatPrintedDate(stay.discharge_date)}`, page: 2 },
   { label: "Diagnosis", value: stay.final_diagnosis, page: 2 },
-  { label: "Total billed", value: formatInr(bill.total_amount), page: 3, linked: true },
+  { label: "Total billed", value: formatMoney(bill.total_amount, bill.currency), page: 3, linked: true },
 ];
 
 /** Page 3 of the sample PDF with its printed total outlined. Positions are percentages of the page image. */
@@ -34,7 +34,7 @@ function Record() {
       <dl className="divide-y divide-slate-100">
         {rows.map(({ label, value, page, linked }) => (
           <div key={label} className={`flex items-center gap-3 py-2.5 text-sm ${linked ? "-mx-2 mt-1 rounded-lg border-t-0 bg-[#ece6ff] px-2" : ""}`}>
-            <dt className="w-[78px] shrink-0 text-slate-600">{label}</dt>
+            <dt className="w-[76px] shrink-0 text-slate-600">{label}</dt>
             <dd className={`min-w-0 flex-1 truncate ${linked ? "text-base font-semibold text-[#3b2a8c]" : "font-medium"}`}>{value}</dd>
             <dd className={`shrink-0 text-xs font-semibold ${linked ? "text-[#3b2a8c]" : "text-[#5b45c4]"}`}>Page {page}</dd>
           </div>
@@ -58,7 +58,7 @@ export function ClaimPreview() {
     <div role="img" aria-label="Product preview: values extracted from a fictional claim, each with its page number, beside the hospital bill where the total is printed">
       <div className="relative hidden pb-[86%] sm:block">
         <div className="absolute left-0 top-0 w-[61%] overflow-hidden rounded-xl bg-white shadow-[0_40px_100px_-10px_rgba(90,60,190,0.5)]"><BillPage /></div>
-        <div className="absolute right-0 top-[7%] w-[54%]"><Record /></div>
+        <div className="absolute right-0 top-[7%] w-[56%]"><Record /></div>
         {/* Runs from the outlined total to the check beside it. */}
         <span className="absolute left-[51.2%] top-[76.5%] h-0.5 w-[6%] bg-[#c9bbff]" />
         <div className="absolute right-0 top-[72.8%] w-[43%]"><Check /></div>

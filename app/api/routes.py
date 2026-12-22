@@ -68,7 +68,7 @@ async def _csrf_guard(request: Request) -> None:
 router = APIRouter(dependencies=[Depends(_csrf_guard)])
 
 
-def _session_response(request: Request, response: Response, session: AuthSession) -> AuthSession:
+def _session_response(response: Response, session: AuthSession) -> AuthSession:
     for key, value in ((SESSION_COOKIE, session.token), (CSRF_COOKIE, session.csrf_token)):
         response.set_cookie(key, value, max_age=settings.auth_token_ttl_seconds,
                             httponly=True, secure=settings.auth_cookie_secure, samesite="lax", path="/")
@@ -88,7 +88,7 @@ async def csrf(request: Request, response: Response):
 def register_company(payload: AuthRegisterRequest, request: Request, response: Response) -> AuthSession:
     address, network = _client_addresses(request)
     auth_store.limit_auth(address, payload.username, network)
-    return _session_response(request, response, auth_store.register(payload.company_name, payload.username, payload.password))
+    return _session_response(response, auth_store.register(payload.company_name, payload.username, payload.password))
 
 
 @router.post("/auth/sign-in", response_model=AuthSession, tags=["Auth"])
@@ -97,7 +97,7 @@ def sign_in(payload: AuthSigninRequest, request: Request, response: Response) ->
     auth_store.limit_auth(address, payload.username, network)
     session = auth_store.signin(payload.username, payload.password)
     auth_store.forgive_auth(address, payload.username, network)
-    return _session_response(request, response, session)
+    return _session_response(response, session)
 
 
 @router.post("/auth/sign-out", tags=["Auth"])
@@ -171,7 +171,7 @@ async def process_claim(
     """
     pdf_bytes, page_count = await _validated_pdf(file)
     # The whole pipeline is blocking (model calls take seconds to minutes): keep it off the event loop.
-    response = await run_in_threadpool(_process_now, claim_id, file.filename or "claim.pdf", pdf_bytes, page_count, session.tenant_id)
+    response = await run_in_threadpool(_process_now, claim_id, file.filename, pdf_bytes, page_count, session.tenant_id)
     return JSONResponse(content=response.model_dump(mode="json"))
 
 
@@ -205,7 +205,7 @@ async def submit_claim_job(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> ClaimJobSubmitResponse:
     pdf_bytes, page_count = await _validated_pdf(file)
-    job = await run_in_threadpool(_store_and_enqueue, claim_id, file.filename or "claim.pdf", pdf_bytes, page_count, session.tenant_id, idempotency_key)
+    job = await run_in_threadpool(_store_and_enqueue, claim_id, file.filename, pdf_bytes, page_count, session.tenant_id, idempotency_key)
     return ClaimJobSubmitResponse(job=job)
 
 
@@ -233,7 +233,7 @@ async def submit_claim_batch(
         claim_id = _claim_id_for_upload(upload, index, claim_ids)
         try:
             pdf_bytes, page_count = await _validated_pdf(upload)
-            job = await run_in_threadpool(_store_and_enqueue, claim_id, upload.filename or f"{claim_id}.pdf", pdf_bytes, page_count,
+            job = await run_in_threadpool(_store_and_enqueue, claim_id, upload.filename, pdf_bytes, page_count,
                                           session.tenant_id, f"{idempotency_key}:{index}" if idempotency_key else None)
             jobs.append(job)
         except HTTPException as exc:
@@ -263,6 +263,11 @@ def upload_limits() -> dict[str, int]:
 def claim_summary(session: AuthSession = Depends(_current_session)) -> dict:
     counts = storage.state_counts(session.tenant_id)
     return {"total": sum(counts.values()), "states": {state: counts.get(state, 0) for state in get_args(ClaimState)}}
+
+
+@router.get("/claims/overview", tags=["Claims"], summary="Claims received per day, why claims need review, and the oldest ones waiting")
+def claim_overview(timezone: str = Query(default="UTC", max_length=64), session: AuthSession = Depends(_current_session)) -> dict:
+    return storage.overview(session.tenant_id, timezone)
 
 
 @router.get(
@@ -303,9 +308,7 @@ def list_claim_jobs(
     tags=["Claims"],
 )
 def get_claim_job(job_id: str, session: AuthSession = Depends(_current_session)) -> ClaimJob:
-    job = storage.get_job(job_id)
-    _ensure_tenant_access(job, session.tenant_id)
-    return job
+    return storage.get_job(job_id, session.tenant_id)
 
 
 @router.delete("/claims/{job_id}", tags=["Claims"])
@@ -412,9 +415,3 @@ def _claim_id_for_upload(upload: UploadFile, index: int, claim_ids: list[str] | 
         return claim_ids[index].strip()
     stem = (upload.filename or f"claim-{index + 1}").rsplit(".", 1)[0]
     return stem or f"claim-{index + 1}"
-
-
-
-def _ensure_tenant_access(job: ClaimJob, tenant_id: str) -> None:
-    if job.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Claim job not found.")

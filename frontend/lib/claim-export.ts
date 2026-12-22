@@ -52,12 +52,13 @@ const columns: Array<[string, (row: Row) => unknown]> = [
   ["Payable by patient", ({ bill }) => getText(bill.patient_responsibility)],
 ];
 
-export function claimsCsv(claims: ExportedClaim[]): string {
-  const rows = claims.map(({ job, result, review }) => {
-    const data = correctedData(result, review);
-    const row: Row = { job, review, identity: getRecord(data.identity), stay: getRecord(data.discharge_summary), bill: getRecord(data.itemized_bill) };
-    return columns.map(([, read]) => csvCell(read(row))).join(",");
-  });
+export function claimCsvRow({ job, result, review }: ExportedClaim): string {
+  const data = correctedData(result, review);
+  const row: Row = { job, review, identity: getRecord(data.identity), stay: getRecord(data.discharge_summary), bill: getRecord(data.itemized_bill) };
+  return columns.map(([, read]) => csvCell(read(row))).join(",");
+}
+
+export function claimsCsv(rows: string[]): string {
   // The byte order mark makes Excel read names and the rupee sign as UTF-8.
   return `\uFEFF${[columns.map(([name]) => csvCell(name)).join(","), ...rows].join("\r\n")}\r\n`;
 }

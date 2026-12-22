@@ -5,7 +5,9 @@ import json
 import re
 import uuid
 import time
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import select, insert, update, func, or_, and_, case
@@ -13,6 +15,7 @@ from app.core.config import settings
 from app.core.schemas import ClaimJob, ClaimResponse, ClaimReview
 from app.db.database import Database
 from app.services.documents import document_store, object_key
+from app.services.evidence import evidence_maps
 from app.db.schema_v1 import jobs, results, reviews, tenants, outbox, idempotency, audits
 
 
@@ -34,6 +37,45 @@ def clean_claim_id(value: str) -> str:
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def update_job(connection, row, status=None, **changes) -> bool:
+    """Write a job row read in this transaction, with its next version. False if it changed since."""
+    status = status or row["status"]
+    data = {**row["data"], **changes, "status": status, "updated_at": utc_now()}
+    return connection.execute(update(jobs).where(jobs.c.id == row["id"], jobs.c.version == row["version"]).values(
+        status=status, version=row["version"]+1, data=data)).rowcount == 1
+
+
+def queue_job(connection, job_id, tenant_id, available_at=None):
+    """Record that a job has to be delivered to a worker, in the transaction that queues it."""
+    connection.execute(insert(outbox).values(id=uuid.uuid4().hex, job_id=job_id, tenant_id=tenant_id, published=False,
+        available_at=time.time() if available_at is None else available_at, attempts=0))
+
+
+def result_version(connection, job_id) -> int:
+    """The newest result's version; 0 when there is none."""
+    return connection.execute(select(func.max(results.c.version)).where(results.c.job_id == job_id)).scalar() or 0
+
+
+def pack_result(response: ClaimResponse) -> dict:
+    """What is stored for a result: everything except empty evidence values and what unpack_result rebuilds."""
+    data = response.model_dump(mode="json", exclude={"field_evidence": True, "processing_summary": {"field_confidence", "field_citations"}})
+    return {**data, "field_evidence": {path: item.model_dump(mode="json", exclude_none=True) for path, item in response.field_evidence.items()}}
+
+
+def unpack_result(data: dict) -> ClaimResponse:
+    response = ClaimResponse(**data)
+    response.processing_summary = {**evidence_maps(response.field_evidence), **response.processing_summary}
+    return response
+
+
+def add_result(connection, row, response):
+    connection.execute(insert(results).values(job_id=row["id"], version=result_version(connection, row["id"])+1, tenant_id=row["tenant_id"], data=pack_result(response)))
+
+
+def record_audit(connection, tenant_id, job_id, **data):
+    connection.execute(insert(audits).values(id=uuid.uuid4().hex, tenant_id=tenant_id, job_id=job_id, created_at=utc_now(), data=data))
 
 
 class ClaimStorage:
@@ -78,13 +120,27 @@ class ClaimStorage:
                 raise HTTPException(status_code=429, detail="This service has reached its daily processing limit. Try again tomorrow.")
         return stored
 
+    def _submitted(self, connection, tenant_id, key, fingerprint) -> ClaimJob | None:
+        """The job an earlier request with this idempotency key created."""
+        previous = connection.execute(select(idempotency).where(idempotency.c.tenant_id == tenant_id, idempotency.c.key == key)).mappings().first()
+        if not previous: return None
+        if previous["fingerprint"] != fingerprint:
+            raise HTTPException(status_code=409, detail="Idempotency key was used for another submission.")
+        return ClaimJob(**self._job(connection, previous["job_id"], tenant_id)["data"])
+
     def create_job(self, claim_id, filename, pdf_bytes, page_count, tenant_id="default", idempotency_key=None, enqueue=True) -> ClaimJob:
         if idempotency_key and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key):
             raise HTTPException(status_code=400, detail="Invalid idempotency key.")
         if tenant_id == DEMO_TENANT:
             raise HTTPException(status_code=403, detail="The sample workspace is read-only.")
         claim_id = clean_claim_id(claim_id)
-        fingerprint = hashlib.sha256(json.dumps([claim_id, filename, hashlib.sha256(pdf_bytes).hexdigest()]).encode()).hexdigest()
+        checksum = hashlib.sha256(pdf_bytes).hexdigest()
+        fingerprint = hashlib.sha256(json.dumps([claim_id, filename, checksum]).encode()).hexdigest() if idempotency_key else None
+        if idempotency_key:
+            # A replay is usually found here, before its PDF is written. The check in the transaction decides.
+            with self.db.engine.connect() as connection:
+                replayed = self._submitted(connection, tenant_id, idempotency_key, fingerprint)
+            if replayed: return replayed
         job_id = uuid.uuid4().hex
         now = utc_now()
         job = ClaimJob(job_id=job_id, tenant_id=tenant_id, claim_id=claim_id,
@@ -96,12 +152,7 @@ class ClaimStorage:
         try:
             with self.db.transaction() as connection:
                 tenant = connection.execute(select(tenants).where(tenants.c.id == tenant_id).with_for_update()).first()
-                if idempotency_key:
-                    previous = connection.execute(select(idempotency).where(idempotency.c.tenant_id == tenant_id, idempotency.c.key == idempotency_key)).mappings().first()
-                    if previous:
-                        if previous["fingerprint"] != fingerprint:
-                            raise HTTPException(status_code=409, detail="Idempotency key was used for another submission.")
-                        existing = ClaimJob(**self._job(connection, previous["job_id"], tenant_id)["data"])
+                if idempotency_key: existing = self._submitted(connection, tenant_id, idempotency_key, fingerprint)
                 if not existing:
                     if not tenant:
                         connection.execute(insert(tenants).values(id=tenant_id, name=tenant_id))
@@ -109,9 +160,9 @@ class ClaimStorage:
                     if stored+len(pdf_bytes) > settings.max_tenant_storage_bytes:
                         raise HTTPException(status_code=413, detail="Your company's document storage is full. Delete claims you no longer need.")
                     connection.execute(insert(jobs).values(id=job_id, tenant_id=tenant_id, claim_id=claim_id, status=job.status,
-                        created_at=now, version=1, deleted=False, object_key=key, checksum=hashlib.sha256(pdf_bytes).hexdigest(), data=job.model_dump()))
+                        created_at=now, version=1, deleted=False, object_key=key, checksum=checksum, data=job.model_dump()))
                     if enqueue:
-                        connection.execute(insert(outbox).values(id=uuid.uuid4().hex, job_id=job_id, tenant_id=tenant_id, published=False, available_at=time.time(), attempts=0))
+                        queue_job(connection, job_id, tenant_id)
                     if idempotency_key:
                         connection.execute(insert(idempotency).values(tenant_id=tenant_id, key=idempotency_key, fingerprint=fingerprint, job_id=job_id))
         except Exception:
@@ -156,6 +207,33 @@ class ClaimStorage:
             state = _STATE.label("state")
             return {row[0]: row[1] for row in connection.execute(select(state, func.count()).where(jobs.c.tenant_id == tenant_id, jobs.c.deleted.is_(False)).group_by(state))}
 
+    def overview(self, tenant_id, timezone_name="UTC", days=14, reviewed=200) -> dict:
+        """What a company's dashboard shows. Days follow the viewer's time zone."""
+        try: zone = ZoneInfo(timezone_name)
+        except (KeyError, ValueError, OSError): zone = timezone.utc
+        today = datetime.now(zone).date()
+        dates = [today-timedelta(days=offset) for offset in reversed(range(days))]
+        since = datetime.combine(dates[0], datetime.min.time(), zone).astimezone(timezone.utc).isoformat()
+        own = and_(jobs.c.tenant_id == tenant_id, jobs.c.deleted.is_(False))
+        waiting = and_(own, _STATE == "needs_review")
+        with self.db.engine.connect() as connection:
+            minute = func.substr(jobs.c.created_at, 1, 16).label("minute")
+            received = Counter()
+            for stamp, count in connection.execute(select(minute, func.count()).where(own, jobs.c.created_at >= since).group_by(minute)):
+                received[datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc).astimezone(zone).date()] += count
+            oldest = [ClaimJob(**row[0]) for row in connection.execute(select(jobs.c.data).where(waiting).order_by(jobs.c.created_at, jobs.c.id).limit(5))]
+            recent = select(jobs.c.id).where(waiting).order_by(jobs.c.created_at.desc(), jobs.c.id).limit(reviewed).subquery()
+            newer = results.alias()
+            latest = select(func.max(newer.c.version)).where(newer.c.job_id == results.c.job_id).scalar_subquery()
+            reasons = Counter()
+            for (findings,) in connection.execute(select(results.c.data["validation_findings"]).join(recent, recent.c.id == results.c.job_id).where(results.c.version == latest)):
+                reasons.update({finding["code"] for finding in findings or []})
+        return {
+            "received": [{"date": date.isoformat(), "claims": received[date]} for date in dates],
+            "review_reasons": [{"code": code, "claims": count} for code, count in sorted(reasons.items(), key=lambda item: (-item[1], item[0]))],
+            "oldest_waiting": oldest,
+        }
+
     def list_jobs(self, limit=100, tenant_id=None, status=None, query=None, offset=0, review_required=None, states=None):
         return self.find_jobs(limit, tenant_id, status, query, offset, review_required, states)[0]
 
@@ -188,41 +266,36 @@ class ClaimStorage:
             if job.retry_count >= settings.max_manual_retries:
                 raise HTTPException(status_code=409, detail="This claim has been retried too many times. Upload a clearer PDF instead.")
             self._check_run_quota(connection, owner)
-            job.processing_generation += 1
-            job.next_attempt_at = 0
-            job.status, job.error, job.retry_count, job.updated_at = "queued", None, job.retry_count+1, utc_now()
-            changed = connection.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.version == row["version"]).values(status="queued", data=job.model_dump(), version=row["version"]+1))
-            if changed.rowcount != 1: raise HTTPException(status_code=409, detail="Job changed; reload and retry.")
-            connection.execute(insert(outbox).values(id=uuid.uuid4().hex, job_id=job_id, tenant_id=job.tenant_id, published=False, available_at=time.time(), attempts=0))
-            return job
+            if not update_job(connection, row, "queued", error=None, next_attempt_at=0, retry_count=job.retry_count+1, processing_generation=job.processing_generation+1):
+                raise HTTPException(status_code=409, detail="Job changed; reload and retry.")
+            queue_job(connection, job_id, job.tenant_id)
+            return ClaimJob(**self._job(connection, job_id)["data"])
 
     def save_result(self, job_id, response):
         with self.db.transaction() as connection:
-            job = self._job(connection, job_id, lock=True)
-            version = connection.execute(select(func.max(results.c.version)).where(results.c.job_id == job_id)).scalar() or 0
-            connection.execute(insert(results).values(job_id=job_id, version=version+1, tenant_id=job["tenant_id"], data=response.model_dump(mode="json")))
+            add_result(connection, self._job(connection, job_id, lock=True), response)
 
     def get_result(self, job_id, tenant_id=None):
         with self.db.engine.connect() as connection:
             job = self._job(connection, job_id, tenant_id)
             row = connection.execute(select(results.c.data).where(results.c.job_id == job_id, results.c.tenant_id == job["tenant_id"]).order_by(results.c.version.desc())).first()
             if row is None: raise HTTPException(status_code=404, detail="Claim result is not ready yet.")
-            return ClaimResponse(**row[0])
+            return unpack_result(row[0])
 
     def get_review(self, job_id, tenant_id=None):
         with self.db.engine.connect() as connection:
             job = self._job(connection, job_id, tenant_id)
             row = connection.execute(select(reviews.c.data).where(reviews.c.job_id == job_id, reviews.c.tenant_id == job["tenant_id"])).first()
-            latest = connection.execute(select(func.max(results.c.version)).where(results.c.job_id == job_id)).scalar() or 0
+            latest = result_version(connection, job_id)
             if not row:
                 return ClaimReview(job_id=job_id, tenant_id=job["tenant_id"], result_version=latest, updated_at=utc_now())
             review = ClaimReview(**row[0])
             if review.result_version != latest:
-                return review.model_copy(update={"result_version": latest, "status": "needs_review", "corrected_data": {}, "acknowledged_findings": [], "validation_findings": [], "notes": ""})
+                return review.model_copy(update={"result_version": latest, "status": "needs_review", "corrected_data": {}, "charge_sources": None, "acknowledged_findings": [], "validation_findings": [], "notes": ""})
             return review
 
     def save_review(self, job_id, tenant_id, payload):
-        from app.services.review import corrected_result, approval_allowed
+        from app.services.review import corrected_result, approval_allowed, check_charge_sources
         from app.services.document_safety import SUSPICIOUS_TEXT
         from app.services.validation import validate_claim
         with self.db.transaction() as connection:
@@ -240,12 +313,13 @@ class ClaimStorage:
                     raise HTTPException(status_code=422, detail="Reopen a completed review before changing its decision.")
             original = ClaimResponse(**result["data"])
             corrected = corrected_result(original.extracted_data, payload.corrected_data)
+            check_charge_sources(payload.charge_sources, original.extracted_data, corrected)
             # Correcting fields does not make a suspicious page trustworthy; the reviewer acknowledges it.
             findings = [*(item for item in original.validation_findings if item.code == SUSPICIOUS_TEXT), *validate_claim(corrected, original.field_evidence)]
             if payload.status == "approved": approval_allowed(findings, payload.acknowledged_findings, payload.notes)
             if payload.status == "corrected" and not payload.corrected_data:
                 raise HTTPException(status_code=422, detail="Corrected status requires field corrections.")
-            review = ClaimReview(job_id=job_id, tenant_id=job["tenant_id"], version=version+1, result_version=result["version"], status=payload.status, reviewer=payload.reviewer, notes=payload.notes, corrected_data=payload.corrected_data, acknowledged_findings=payload.acknowledged_findings, validation_findings=findings, updated_at=utc_now())
+            review = ClaimReview(job_id=job_id, tenant_id=job["tenant_id"], version=version+1, result_version=result["version"], status=payload.status, reviewer=payload.reviewer, notes=payload.notes, corrected_data=payload.corrected_data, charge_sources=payload.charge_sources, acknowledged_findings=payload.acknowledged_findings, validation_findings=findings, updated_at=utc_now())
             if previous is None:
                 connection.execute(insert(reviews).values(job_id=job_id, tenant_id=job["tenant_id"], version=version+1, data=review.model_dump(mode="json")))
             else:
@@ -254,8 +328,9 @@ class ClaimStorage:
             still_open = payload.status == "needs_review"
             decision = None if still_open else payload.status
             if job["data"].get("review_required", False) != still_open or job["data"].get("review_decision") != decision:
-                connection.execute(update(jobs).where(jobs.c.id == job_id).values(version=job["version"]+1, data={**job["data"], "review_required": still_open, "review_decision": decision, "updated_at": utc_now()}))
-            connection.execute(insert(audits).values(id=uuid.uuid4().hex, tenant_id=job["tenant_id"], job_id=job_id, created_at=utc_now(), data={"action": "review_saved", "actor": payload.reviewer, "review_version": version+1, "result_version": result["version"], "before": previous["data"] if previous else None, "after": review.model_dump(mode="json")}))
+                update_job(connection, job, review_required=still_open, review_decision=decision)
+            record_audit(connection, job["tenant_id"], job_id, action="review_saved", actor=payload.reviewer, review_version=version+1, result_version=result["version"],
+                         before=previous["data"] if previous else None, after=review.model_dump(mode="json"))
             return review
 
     def read_pdf(self, job_id, tenant_id=None):

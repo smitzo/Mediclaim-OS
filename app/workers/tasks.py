@@ -1,6 +1,7 @@
 """Background execution with atomic leases and fenced result writes."""
 import logging
 import httpx
+from celery.signals import worker_init
 from sqlalchemy.exc import InterfaceError, OperationalError
 from app.services.documents import DocumentMissing
 from app.services.processor import process_claim_pdf
@@ -10,6 +11,12 @@ from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 TRANSIENT = (TimeoutError, ConnectionError, httpx.TimeoutException, httpx.NetworkError, OperationalError, InterfaceError)
+
+
+@worker_init.connect
+def load_pipeline(**_):
+    """Load the pipeline before the worker forks: its processes then share that memory and start fast."""
+    import app.core.graph  # noqa: F401
 
 
 @celery_app.task(name="claims.process", bind=True, autoretry_for=(), max_retries=0)

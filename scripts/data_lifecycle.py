@@ -23,7 +23,7 @@ def main():
     else:
         if not args.latest_deletion_ledger: parser.error("Restore requires the latest independent deletion ledger.")
         store = restore_backup(args.source, args.target, json.loads(args.latest_deletion_ledger.read_text()))
-        print(json.dumps({"restored_jobs": len(store.list_jobs(limit=100000))}))
+        print(json.dumps({"restored_jobs": store.find_jobs(limit=0)[1]}))
 
 
 if __name__ == "__main__": main()

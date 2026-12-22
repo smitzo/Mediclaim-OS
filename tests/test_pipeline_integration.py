@@ -4,6 +4,7 @@ import fitz
 from app.api import routes
 from app.workers import tasks
 from app.services.processor import process_claim_pdf
+from app.utils.pdf_utils import get_page_count
 from tests.test_tenant_access import login
 
 
@@ -20,9 +21,8 @@ def test_real_graph_worker_api_and_review_without_external_calls(client, monkeyp
     monkeypatch.setattr(tasks, "storage", routes.storage)
     monkeypatch.setattr(tasks, "process_claim_pdf", process_claim_pdf)
     def forbidden(*args, **kwargs): raise AssertionError("Complete synthetic text should not require a provider.")
-    for module in ("app.agents.common", "app.agents.segregator"):
-        monkeypatch.setattr(module+".call_llm_json", forbidden)
-        monkeypatch.setattr(module+".call_llm_json_text_only", forbidden)
+    for name in ("app.agents.common.call_llm_json", "app.agents.common.call_llm_json_text_only", "app.agents.segregator.call_llm_json"):
+        monkeypatch.setattr(name, forbidden)
     response = client.post("/api/claims", data={"claim_id": "Synthetic Integration"}, files={"file": ("synthetic.pdf", synthetic_pdf())})
     assert response.status_code == 202
     job = response.json()["job"]["job_id"]
@@ -72,10 +72,9 @@ def test_configured_model_is_used_even_when_text_rules_look_complete(monkeypatch
                     "hospital_name": "Example Hospital"}
         return {"currency": "INR", "bill_number": "BILL-001", "line_items": [{"description": "Consultation", "amount": 0.30}],
                 "total_amount": 0.30}
-    for module in ("app.agents.id_agent", "app.agents.discharge_agent", "app.agents.bill_agent", "app.agents.segregator"):
+    for module in ("app.agents.common", "app.agents.segregator"):
         monkeypatch.setattr(module+".provider_configured", lambda: True)
     monkeypatch.setattr("app.agents.common.call_llm_json_text_only", model)
-    monkeypatch.setattr("app.agents.segregator.call_llm_json_text_only", model)
     monkeypatch.setattr("app.agents.segregator.call_llm_json", lambda system_prompt, messages, max_tokens=0: model(system_prompt, "", max_tokens))
     result = process_claim_pdf("Synthetic model claim", synthetic_pdf(0))
     assert len(calls) == 3
@@ -83,3 +82,16 @@ def test_configured_model_is_used_even_when_text_rules_look_complete(monkeypatch
     assert result.extracted_data["itemized_bill"]["line_items"] == [
         {"date": None, "description": "Consultation", "quantity": None, "unit_price": None, "amount": "0.30"}]
     assert {result.field_evidence[path].method for path in ("identity.patient_name", "itemized_bill.total_amount")} == {"model"}
+
+
+def test_pages_are_counted_once_per_claim(monkeypatch):
+    from app.agents import segregator
+    from app.utils import pdf_utils
+    counted = []
+    def count(content):
+        counted.append(1)
+        return get_page_count(content)
+    for module in (pdf_utils, segregator):
+        monkeypatch.setattr(module, "get_page_count", count)
+    result = process_claim_pdf("Synthetic page count", synthetic_pdf(0))
+    assert len(counted) == 1 and result.processing_summary["total_pages"] == len(result.page_classification) == 3

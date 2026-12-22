@@ -1,4 +1,3 @@
-import pytest
 from sqlalchemy import select, update
 from app.api import routes
 from app.core.config import settings
@@ -106,3 +105,29 @@ def test_state_filters_combine_and_report_totals(client, pdf_bytes):
     assert response.headers["x-total-count"] == "2" and [job["claim_id"] for job in response.json()] == ["waiting"]
     assert [job["claim_id"] for job in client.get("/api/claims?state=succeeded").json()] == ["ok"]
     assert client.get("/api/claims?state=bogus").status_code == 422
+
+
+def test_overview_counts_only_the_callers_claims(client, pdf_bytes):
+    from datetime import datetime, timedelta, timezone
+    from app.core.schemas import ValidationFinding
+    from app.services.attempts import AttemptService
+    login(client, "beta")
+    submit(client, pdf_bytes, "other-company")
+    _, owner = login(client)
+    service = AttemptService(routes.storage)
+    finding = lambda code: ValidationFinding(id=code, code=code, severity="error", fields=["identity"], message="x")
+    for claim_id, codes in (("first", ["total_mismatch", "required_field_missing"]), ("second", ["total_mismatch"])):
+        job = routes.storage.create_job(claim_id, "claim.pdf", pdf_bytes, 1, owner["tenant_id"])
+        service.complete(service.acquire(job.job_id)["fence"], ClaimResponse(claim_id=claim_id, status="needs_review", validation_findings=[finding(code) for code in codes]))
+    late = datetime.now(timezone.utc).replace(hour=20, minute=0, second=0, microsecond=0)-timedelta(days=3)
+    with routes.storage.db.engine.begin() as connection:
+        connection.execute(update(jobs).where(jobs.c.claim_id == "first").values(created_at=late.isoformat()))
+    body = client.get("/api/claims/overview").json()
+    assert len(body["received"]) == 14 and sum(day["claims"] for day in body["received"]) == 2
+    assert body["review_reasons"] == [{"code": "total_mismatch", "claims": 2}, {"code": "required_field_missing", "claims": 1}]
+    assert [job["claim_id"] for job in body["oldest_waiting"]] == ["first", "second"]
+    counts = lambda zone: {day["date"]: day["claims"] for day in client.get("/api/claims/overview", params={"timezone": zone}).json()["received"]}
+    assert counts("UTC")[late.date().isoformat()] == 1
+    # 20:00 UTC is already the next day in India.
+    assert counts("Asia/Kolkata")[(late.date()+timedelta(days=1)).isoformat()] == 1
+    assert sum(counts("../etc/passwd").values()) == 2

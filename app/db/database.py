@@ -1,6 +1,7 @@
 from pathlib import Path
 from contextlib import contextmanager
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, event, insert, inspect, update
+from sqlalchemy.exc import IntegrityError
 from app.db.schema_v1 import metadata
 
 
@@ -37,6 +38,18 @@ class Database:
             if self.engine.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
             yield connection
+
+    @staticmethod
+    def increment(connection, table, key, initial=None, **amounts):
+        """Add to a counter row atomically. The row is inserted on first use, with `initial` for its
+        other columns; a lost insert race retries the update."""
+        change = update(table).where(table.c.key == key).values({name: table.c[name]+amount for name, amount in amounts.items()})
+        if connection.execute(change).rowcount: return
+        try:
+            with connection.begin_nested():
+                connection.execute(insert(table).values(key=key, **(initial or {}), **amounts))
+        except IntegrityError:
+            connection.execute(change)
 
     def check(self):
         from sqlalchemy import text

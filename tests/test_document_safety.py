@@ -6,7 +6,7 @@ import fitz
 import pytest
 
 from app.agents import bill_agent, common
-from app.agents.bill_agent import _build, _merge
+from app.agents.bill_agent import BillDraft
 from app.core.config import settings
 from app.core.schemas import ClaimResponse
 from app.services.document_safety import SUSPICIOUS_TEXT, inspect_pages
@@ -88,7 +88,9 @@ def test_hidden_text_forces_review_and_acknowledgement(client):
 
 def test_model_cannot_exempt_values_from_the_evidence_check():
     reply = common.clean_payload({"total_amount": 900000, "extra_fields": {"derived_fields": ["total_amount"], "note": {"deep": "x"*900}}})
-    bill = _build([0], _merge({"line_items": [], "extra_fields": {}}, reply), "itemized_bill")
+    draft = BillDraft("itemized_bill")
+    draft.add(0, reply)
+    bill = draft.build()
     assert "derived_fields" not in bill.extra_fields and len(bill.extra_fields["note"]) == 500
 
 
@@ -111,14 +113,14 @@ def test_prompts_fence_page_text_and_omit_user_supplied_names(monkeypatch):
 def test_bill_pages_run_in_parallel_in_order_and_share_the_budget(monkeypatch):
     from app.services.provider_budget import budget_scope, reserve
     monkeypatch.setattr(settings, "provider_parallel_pages", 4)
-    monkeypatch.setattr(bill_agent, "provider_configured", lambda: True)
+    monkeypatch.setattr(common, "provider_configured", lambda: True)
     together = threading.Barrier(4, timeout=5)
     def model(system, prompt, state_, pages, max_tokens):
         reserve(max_tokens)
         together.wait()
         time.sleep(0.01*(10-pages[0]))
         return dict(PAGES[pages[0]])
-    monkeypatch.setattr(bill_agent, "call_model", model)
+    monkeypatch.setattr(common, "call_model", model)
     with budget_scope(pages=5) as budget:
         result = bill_agent.bill_agent(state())
     assert [doc.source_pages for doc in result["billing_documents"]] == [[3, 4], [5], [7]]
@@ -130,3 +132,22 @@ def test_pdf_library_is_used_by_one_thread_at_a_time():
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda i: (get_page_count(content), bool(extract_page_texts(content)[0]), bool(find_hidden_text(content))), range(60)))
     assert set(results) == {(1, True, True)}
+
+
+def test_page_images_are_rendered_one_group_at_a_time(monkeypatch):
+    from app.agents import segregator
+    from app.core.schemas import ClaimState
+    monkeypatch.setattr(segregator, "provider_configured", lambda: True)
+    rendered, sent = [], []
+    def render(content, pages): rendered.append(list(pages)); return {page: f"image-{page}" for page in pages}
+    def model(system, messages, max_tokens):
+        sent.append([item["inline_data"]["data"] for item in messages[:-1]])
+        assert len(rendered) == len(sent), "the next group is rendered only after this one was answered"
+        return {"pages": [{"document_type": "other"}]*4}
+    monkeypatch.setattr(segregator, "render_selected_pages_to_base64", render)
+    monkeypatch.setattr(segregator, "call_llm_json", model)
+    with fitz.open() as document:
+        for _ in range(6): document.new_page()
+        result = segregator.segregator_agent(ClaimState(claim_id="scan", pdf_bytes=document.tobytes()))
+    assert rendered == [[0, 1, 2, 3], [4, 5]] and sent == [[f"image-{page}" for page in group] for group in rendered]
+    assert [page.page_number for page in result["segregator_output"].pages] == list(range(6))

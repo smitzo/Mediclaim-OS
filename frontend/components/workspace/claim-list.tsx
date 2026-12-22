@@ -15,11 +15,10 @@ function Checkbox({ label, checked, mixed = false, onChange }: { label: string; 
   return <label className="grid h-9 w-9 cursor-pointer place-items-center"><input ref={input} type="checkbox" aria-label={label} checked={checked} onChange={(event) => onChange(event.target.checked)} className={checkbox} /></label>;
 }
 
-export function ClaimList({ claims, selected, onSelect, openId, onOpen, onRetry, retrying, canUpload, bulkBar }: {
+export function ClaimList({ claims, selected, onSelect, onOpen, onRetry, retrying, canUpload, bulkBar }: {
   claims: ReturnType<typeof useClaims>;
   selected: Map<string, ClaimJob>;
   onSelect: (selected: Map<string, ClaimJob>) => void;
-  openId: string | null;
   onOpen: (job: ClaimJob) => void;
   onRetry?: (job: ClaimJob) => void;
   retrying: boolean;
@@ -52,7 +51,7 @@ export function ClaimList({ claims, selected, onSelect, openId, onOpen, onRetry,
           <button type="button" onClick={claims.refresh} disabled={claims.loading} aria-label="Refresh claims" className={`${secondaryButton} w-10 !px-0 max-sm:!hidden`}><RefreshCw aria-hidden="true" className="h-4 w-4" /></button>
         </div>
         <div role="group" aria-label="Filter by status. Choose any number." className="flex flex-wrap gap-2">
-          <button type="button" aria-pressed={!states.length} onClick={claims.clearStates} className={`${chip} ${!states.length ? "border-[#0d1330] bg-[#0d1330] text-white" : "border-slate-300 hover:border-brand-400 hover:bg-brand-50"}`}>All <span className="tabular-nums">{summary.total}</span></button>
+          <button type="button" aria-pressed={!states.length} onClick={() => claims.showStates([])} className={`${chip} ${!states.length ? "border-ink-900 bg-ink-900 text-white" : "border-slate-300 hover:border-brand-400 hover:bg-brand-50"}`}>All <span className="tabular-nums">{summary.total}</span></button>
           {claimStates.map((state) => {
             const on = states.includes(state);
             return <button key={state} type="button" aria-pressed={on} onClick={() => claims.toggleState(state)} className={`${chip} ${on ? "border-brand-700 bg-brand-700 text-white" : "border-slate-300 hover:border-brand-400 hover:bg-brand-50"}`}>{stateLabels[state]} <span className="tabular-nums">{summary.states[state] ?? 0}</span></button>;
@@ -76,7 +75,7 @@ export function ClaimList({ claims, selected, onSelect, openId, onOpen, onRetry,
           </thead>
           <tbody className="divide-y divide-slate-100">
             {jobs.map((job) => (
-              <tr key={job.job_id} className={openId === job.job_id ? "bg-brand-50" : selected.has(job.job_id) ? "bg-brand-50/50" : "hover:bg-slate-50"}>
+              <tr key={job.job_id} className={selected.has(job.job_id) ? "bg-brand-50/50" : "hover:bg-slate-50"}>
                 <td className="py-1 pl-3"><Checkbox label={`Select claim ${job.claim_id}`} checked={selected.has(job.job_id)} onChange={(checked) => select([job], checked)} /></td>
                 <th scope="row" className="w-full max-w-0 px-2 py-2.5 font-normal">
                   <span className="block truncate font-medium text-slate-950" title={job.claim_id}>{job.claim_id}</span>
@@ -89,7 +88,7 @@ export function ClaimList({ claims, selected, onSelect, openId, onOpen, onRetry,
                 <td className="py-2.5 pl-3 pr-5">
                   <div className="flex justify-end gap-2">
                     {onRetry && canRetry(job) ? <button type="button" disabled={retrying} aria-label={`Retry claim ${job.claim_id}`} onClick={() => onRetry(job)} className={`${secondaryButton} !min-h-9 !px-3 max-sm:!hidden`}>Retry</button> : null}
-                    <button type="button" aria-label={`Open claim ${job.claim_id}`} aria-expanded={openId === job.job_id} onClick={() => onOpen(job)} className={`${secondaryButton} !min-h-9 !px-3`}>Open</button>
+                    <button type="button" aria-label={`Open claim ${job.claim_id}`} onClick={() => onOpen(job)} className={`${secondaryButton} !min-h-9 !px-3`}>Open</button>
                   </div>
                 </td>
               </tr>

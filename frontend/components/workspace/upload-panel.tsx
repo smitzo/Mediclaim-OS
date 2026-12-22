@@ -19,7 +19,7 @@ function refusal(file: File, limits: UploadLimits | null): string | undefined {
   if (limits && file.size > limits.max_upload_bytes) return `Larger than the ${formatBytes(limits.max_upload_bytes)} limit.`;
 }
 
-export function UploadPanel({ onUploaded }: { onUploaded: (jobs: ClaimJob[]) => void }) {
+export function UploadPanel({ onUploaded, onViewClaims }: { onUploaded: (jobs: ClaimJob[]) => void; onViewClaims: () => void }) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [limits, setLimits] = useState<UploadLimits | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -63,14 +63,14 @@ export function UploadPanel({ onUploaded }: { onUploaded: (jobs: ClaimJob[]) => 
   }
 
   return (
-    <section aria-labelledby="upload-heading" className={`${card} p-5`}>
-      <h2 id="upload-heading" className="font-semibold">Upload claims</h2>
+    <section aria-labelledby="upload-heading" className={`${card} p-5 sm:p-7`}>
+      <h1 id="upload-heading" className="text-xl font-semibold tracking-tight">Upload claims</h1>
       <p className="mt-1 text-sm text-slate-600">One PDF per claim{limits ? `, up to ${formatBytes(limits.max_upload_bytes)} and ${limits.max_pdf_pages} pages` : ""}.</p>
       <div
         onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={drop}
-        className={`mt-4 rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors ${dragging ? "border-brand-600 bg-brand-50" : "border-slate-300 bg-slate-50"}`}
+        className={`mt-4 rounded-xl border-2 border-dashed px-4 py-12 text-center transition-colors ${dragging ? "border-brand-600 bg-brand-50" : "border-slate-300 bg-slate-50"}`}
       >
         <UploadCloud aria-hidden="true" className="mx-auto h-7 w-7 text-brand-600" />
         <p className="mt-2 text-sm text-slate-700">Drop PDFs here or</p>
@@ -100,6 +100,7 @@ export function UploadPanel({ onUploaded }: { onUploaded: (jobs: ClaimJob[]) => 
       <button type="button" onClick={send} disabled={!ready.length || sending} className={`${primaryButton} mt-4 w-full`}>
         {sending ? "Uploading…" : ready.length ? `Upload ${plural(ready.length, "claim")}` : "Upload"}
       </button>
+      {done && !sending ? <button type="button" onClick={onViewClaims} className="mt-4 min-h-9 w-full rounded text-sm font-semibold text-brand-700 hover:underline">View claims</button> : null}
       <p role="status" className="sr-only">{!sending && (done || refused) ? `${plural(done, "file")} uploaded, ${refused} not accepted.` : ""}</p>
     </section>
   );

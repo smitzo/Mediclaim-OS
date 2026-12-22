@@ -6,6 +6,7 @@ LLM_PROVIDER=gemini for older deployments.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -16,10 +17,6 @@ import time
 from typing import Any, Callable, Union
 
 import httpx
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
-import base64
 
 from app.core.config import settings
 from app.services.provider_budget import reserve, record_usage
@@ -123,12 +120,7 @@ def call_llm_json_text_only(
     max_tokens: int = 2048,
 ) -> Any:
     """Call the configured LLM with text-only content and parse JSON."""
-    _require_provider()
-    reserve(max_tokens)
-    system_prompt += UNTRUSTED_DATA_RULES
-    if provider == "gemini":
-        return _with_retries(lambda: _call_gemini_json(system_prompt, [user_prompt], model or settings.gemini_model, max_tokens))
-    return _with_retries(lambda: _call_openai_json(system_prompt, [user_prompt], model or settings.openai_model, max_tokens))
+    return call_llm_json(system_prompt, [user_prompt], model=model, max_tokens=max_tokens)
 
 
 def _call_openai_json(system_prompt: str, messages: list[Any], model: str, max_tokens: int) -> Any:
@@ -154,9 +146,10 @@ def _call_openai_json(system_prompt: str, messages: list[Any], model: str, max_t
             timeout=90,
         )
         response.raise_for_status()
-        usage = response.json().get("usage", {})
+        reply = response.json()
+        usage = reply.get("usage", {})
         record_usage(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
-        choice = response.json()["choices"][0]
+        choice = reply["choices"][0]
         if choice.get("finish_reason") != "stop" or choice["message"].get("refusal"):
             raise ValueError("Provider output was incomplete or refused.")
         raw_text = choice["message"]["content"]
@@ -167,7 +160,7 @@ def _call_openai_json(system_prompt: str, messages: list[Any], model: str, max_t
         if exc.response.status_code == 429 or exc.response.status_code >= 500:
             raise ProviderTransientError(retry_after=_retry_after(exc.response)) from None
         raise ValueError("Provider rejected the extraction request.") from None
-    except Exception as exc:
+    except Exception:
         logger.error("[LLM] OpenAI API call failed")
         raise ValueError("Provider extraction is unavailable.") from None
 
@@ -190,6 +183,10 @@ def _openai_content(messages: list[Any]) -> list[dict[str, Any]]:
 
 
 def _call_gemini_json(system_prompt: str, messages: list[Any], model: str, max_tokens: int) -> Any:
+    # A large SDK that only Gemini deployments need.
+    from google import genai
+    from google.genai import errors as genai_errors, types
+
     parts = []
     for message in messages:
         if isinstance(message, str): parts.append(types.Part.from_text(text=message))
@@ -218,66 +215,12 @@ def _retry_after(response: httpx.Response) -> float | None:
 
 
 def _extract_json(text: str) -> Any:
-    text = re.sub(r"```(?:json)?", "", text).strip()
-    text = re.sub(r"```", "", text).strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-    candidate = _find_balanced_json(text)
-    if candidate is not None:
+    """Parse the first JSON object or array in a reply; models may wrap it in a code fence or prose."""
+    text = re.sub(r"```(?:json)?", "", text)
+    start = re.search(r"[{\[]", text)
+    if start is not None:
         try:
-            return json.loads(candidate)
+            return json.JSONDecoder().raw_decode(text, start.start())[0]
         except json.JSONDecodeError:
             pass
     raise ValueError("Model response did not contain valid JSON.")
-
-
-def _find_balanced_json(text: str) -> str | None:
-    start = None
-    opening = ""
-    closing = ""
-    stack: list[str] = []
-    in_string = False
-    escape = False
-
-    for idx, ch in enumerate(text):
-        if start is None:
-            if ch == "{":
-                start = idx
-                opening = "{"
-                closing = "}"
-                stack = [closing]
-            elif ch == "[":
-                start = idx
-                opening = "["
-                closing = "]"
-                stack = [closing]
-            continue
-
-        if in_string:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            continue
-
-        if ch == '"':
-            in_string = True
-            continue
-        if ch == opening:
-            stack.append(closing)
-            continue
-        if ch == "{":
-            stack.append("}")
-            continue
-        if ch == "[":
-            stack.append("]")
-            continue
-        if stack and ch == stack[-1]:
-            stack.pop()
-            if not stack and start is not None:
-                return text[start:idx + 1]
-    return None

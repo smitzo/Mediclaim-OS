@@ -27,6 +27,7 @@ def test_claims_are_never_traced_to_a_third_party(monkeypatch):
     from types import SimpleNamespace
     from langsmith.utils import get_env_var, tracing_is_enabled
     from app.core.schemas import ClaimResponse
+    from app.core import graph
     from app.services import processor
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
     get_env_var.cache_clear()
@@ -34,8 +35,8 @@ def test_claims_are_never_traced_to_a_third_party(monkeypatch):
     def invoke(_):
         seen.append(tracing_is_enabled())
         return {"final_response": ClaimResponse(claim_id="x", status="success")}
-    monkeypatch.setattr(processor, "claim_graph", SimpleNamespace(invoke=invoke))
-    monkeypatch.setattr(processor, "get_page_count", lambda _: 1)
+    monkeypatch.setattr(graph, "claim_graph", SimpleNamespace(invoke=invoke))
+    monkeypatch.setattr("app.utils.pdf_utils.get_page_count", lambda _: 1)
     try:
         assert tracing_is_enabled(), "the environment asks for tracing"
         processor.process_claim_pdf("x", b"")

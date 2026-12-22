@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { DemoWorkspace } from "@/components/demo/workspace";
+import { DemoWorkspace } from "@/components/workspace/demo";
 
 export const metadata: Metadata = {
-  title: "Sample claim · Mediclaim OS",
-  description: "Compare a fictional medical claim PDF with the patient, hospital stay and billing details taken from it.",
+  title: "Demo workspace · Mediclaim OS",
+  description: "Review fictional medical claims: see what was flagged, compare values with the pages and record a decision. No account needed.",
 };
 
 export default function DemoPage() {

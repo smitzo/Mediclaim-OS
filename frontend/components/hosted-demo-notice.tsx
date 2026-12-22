@@ -1,10 +1,10 @@
-const CONTACT_EMAIL = "joshismit2812@gmail.com";
+import { CONTACT_EMAIL } from "@/lib/contact";
 
 /** Shown on hosted free-tier deployments (NEXT_PUBLIC_HOSTED_DEMO=true). */
 export function HostedDemoNotice() {
   if (process.env.NEXT_PUBLIC_HOSTED_DEMO !== "true") return null;
   return (
-    <aside aria-label="About this demo" className="border-b border-white/10 bg-[#0b1027] px-4 py-2.5 text-center text-[13px] leading-5 text-white/80">
+    <aside aria-label="About this demo" className="border-b border-white/10 bg-ink-900 px-4 py-2.5 text-center text-[13px] leading-5 text-white/80">
       <span className="font-semibold text-[#d9d0ff]">Demo on free hosting.</span>{" "}
       The first request after a quiet period can take about a minute. Don&apos;t upload real patient records.{" "}
       For a full deployment, contact{" "}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, Loader2, X } from "lucide-react";
+import { ArrowLeft, Download, Loader2 } from "lucide-react";
 import { card, secondaryButton } from "@/components/ui";
 import type { ClaimJob, ClaimResponse, ClaimReview } from "@/lib/api";
 import { claimState, hasResult, isActive } from "@/lib/claim-format";
@@ -27,7 +27,7 @@ export function ClaimDetail({ job, source, canReview, sample, exporting, onExpor
   const heading = useRef<HTMLHeadingElement>(null);
   const finished = hasResult(job);
 
-  useEffect(() => { heading.current?.focus({ preventScroll: true }); heading.current?.scrollIntoView({ block: "start" }); }, []);
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   // Only a new extraction reloads the result. Row refreshes while other claims run do not.
   useEffect(() => {
     let current = true;
@@ -42,11 +42,13 @@ export function ClaimDetail({ job, source, canReview, sample, exporting, onExpor
   }, [source, job.job_id, finished, job.retry_count, attempt]);
 
   return (
+    <div>
+      <button type="button" onClick={onClose} className="mb-3 inline-flex min-h-9 items-center gap-1.5 rounded text-sm font-semibold text-slate-700 hover:text-brand-700"><ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to claims</button>
     <section aria-labelledby="claim-heading" className={`${card} p-5 sm:p-6`}>
       <header className="flex flex-wrap items-start gap-3">
         <div className="mr-auto min-w-0">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 id="claim-heading" ref={heading} tabIndex={-1} className="scroll-mt-4 break-words rounded text-xl font-semibold tracking-tight">{job.claim_id}</h2>
+            <h1 id="claim-heading" ref={heading} tabIndex={-1} className="scroll-mt-4 break-words rounded text-xl font-semibold tracking-tight">{job.claim_id}</h1>
             <StatusBadge job={job} />
           </div>
           <p className="mt-1 break-words text-sm text-slate-600">{job.filename}</p>
@@ -55,7 +57,6 @@ export function ClaimDetail({ job, source, canReview, sample, exporting, onExpor
           <button type="button" disabled={exporting} onClick={() => onExport("csv")} className={secondaryButton}><Download aria-hidden="true" className="h-4 w-4" /> CSV</button>
           <button type="button" disabled={exporting} onClick={() => onExport("json")} className={secondaryButton}><Download aria-hidden="true" className="h-4 w-4" /> JSON</button>
         </> : null}
-        <button type="button" onClick={onClose} aria-label="Close claim" className={`${secondaryButton} w-10 !px-0`}><X aria-hidden="true" className="h-4 w-4" /></button>
       </header>
 
       {isActive(job) ? <p role="status" className="mt-6 flex items-center gap-2.5 text-sm text-slate-700"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-brand-600" />{job.status === "queued" ? "Waiting to be processed." : "Reading the PDF."} The result opens here when it is ready.</p> : null}
@@ -67,11 +68,12 @@ export function ClaimDetail({ job, source, canReview, sample, exporting, onExpor
         <ClaimSummary result={loaded.result} data={correctedData(loaded.result, loaded.review)} findings={loaded.review?.version ? loaded.review.validation_findings ?? [] : loaded.result.validation_findings ?? []} open={claimState(job) !== "succeeded"} />
         {loaded.review ? (
           <ClaimReviewForm
-            key={loaded.review.result_version} jobId={job.job_id} result={loaded.result} review={loaded.review} canReview={canReview} onDirtyChange={onDirtyChange}
+            key={loaded.review.result_version} jobId={job.job_id} store={source} result={loaded.result} review={loaded.review} canReview={canReview} onDirtyChange={onDirtyChange}
             onSaved={(review) => { setLoaded((value) => value && { ...value, review }); onReviewed(review); }}
           />
         ) : null}
       </> : null}
     </section>
+    </div>
   );
 }

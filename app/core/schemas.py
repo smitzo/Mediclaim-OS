@@ -7,7 +7,7 @@ import operator
 from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, BeforeValidator, Field
 from decimal import Decimal
-from app.core.money import Money
+from app.core.money import Money, money
 
 
 # ---------------------------------------------------------------------------
@@ -137,6 +137,21 @@ class ItemizedBillData(BaseModel):
     payment_method: Optional[str] = None
     extra_fields: dict[str, Any] = Field(default_factory=dict)
 
+    @property
+    def charged(self) -> Decimal:
+        return money(sum(item.amount for item in self.line_items))
+
+    @property
+    def expected_total(self) -> Decimal:
+        """What the subtotal (or the charges), tax and discount come to."""
+        return (self.charged if self.subtotal is None else self.subtotal) + (self.tax or 0) - (self.discount or 0)
+
+    def with_total(self) -> "ItemizedBillData":
+        """This complete document with a total: the printed one, or the sum of its charges marked as derived."""
+        if self.total_amount is not None or not self.line_items:
+            return self
+        return self.model_copy(update={"total_amount": self.charged, "extra_fields": {**self.extra_fields, "derived_fields": ["total_amount"]}})
+
 
 # ---------------------------------------------------------------------------
 # Pipeline graph state
@@ -155,8 +170,6 @@ class ClaimState(BaseModel):
     # Segregator output
     segregator_output: Optional[SegregatorOutput] = None
 
-    # Pages as base64 strings keyed by 0-index — populated after segregation
-    page_images: dict[int, str] = Field(default_factory=dict)   # page_index → base64 PNG
     page_texts: dict[int, str] = Field(default_factory=dict)    # page_index → extracted text
 
     # Agent outputs
@@ -291,6 +304,8 @@ class ClaimReview(BaseModel):
     reviewer: Optional[str] = None
     notes: str = ""
     corrected_data: dict[str, Any] = Field(default_factory=dict)
+    # For each corrected charge, the position of the extracted charge it came from; None if a person added it
+    charge_sources: Optional[list[Optional[int]]] = None
     updated_at: str = ""
 
 
@@ -302,6 +317,7 @@ class ClaimReviewUpdate(BaseModel):
     reviewer: Optional[str] = None
     notes: str = Field(default="", max_length=10_000)
     corrected_data: dict[str, Any] = Field(default_factory=dict)
+    charge_sources: Optional[list[Optional[int]]] = None
 
 
 ClaimState.model_rebuild()

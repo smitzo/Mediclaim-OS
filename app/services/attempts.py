@@ -8,8 +8,8 @@ from contextlib import contextmanager
 from threading import Event, Thread
 from sqlalchemy import select, insert, update, delete, func
 from app.core.config import settings
-from app.db.schema_v1 import jobs, attempts, results, outbox
-from app.services.storage import utc_now
+from app.db.schema_v1 import jobs, attempts, outbox
+from app.services.storage import add_result, queue_job, update_job, utc_now
 from app.core.versions import PIPELINE_VERSION, SCHEMA_VERSION, PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
@@ -27,13 +27,12 @@ class AttemptService:
             generation = row["data"].get("processing_generation", 0)
             started = [datetime.fromisoformat(item["started_at"]).timestamp() for item in history if item.get("generation", 0) == generation]
             if started and time.time()-min(started) >= settings.processing_deadline_seconds:
-                connection.execute(update(jobs).where(jobs.c.id == job_id).values(status="failed", version=row["version"]+1, data={**row["data"], "status": "failed", "error": "Processing deadline exceeded.", "updated_at": utc_now()}))
+                update_job(connection, row, "failed", error="Processing deadline exceeded.")
                 return None
             number = (connection.execute(select(func.max(attempts.c.number)).where(attempts.c.job_id == job_id)).scalar() or 0)+1
             token = uuid.uuid4().hex
-            attempt = dict(id=uuid.uuid4().hex, job_id=job_id, tenant_id=row["tenant_id"], number=number, fence=token, lease_until=time.time()+settings.worker_lease_seconds, status="running", data={"started_at": utc_now(), "generation": row["data"].get("processing_generation", 0), "pipeline_version": PIPELINE_VERSION, "schema_version": SCHEMA_VERSION, "prompt_version": PROMPT_VERSION, "model": settings.openai_model if settings.llm_provider == "openai" else settings.gemini_model})
-            changed = connection.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.version == row["version"], jobs.c.status == "queued").values(status="processing", version=row["version"]+1, data={**row["data"], "status": "processing", "updated_at": utc_now()}))
-            if changed.rowcount != 1: return None
+            attempt = dict(id=uuid.uuid4().hex, job_id=job_id, tenant_id=row["tenant_id"], number=number, fence=token, lease_until=time.time()+settings.worker_lease_seconds, status="running", data={"started_at": utc_now(), "generation": generation, "pipeline_version": PIPELINE_VERSION, "schema_version": SCHEMA_VERSION, "prompt_version": PROMPT_VERSION, "model": settings.openai_model if settings.llm_provider == "openai" else settings.gemini_model})
+            if not update_job(connection, row, "processing"): return None
             connection.execute(insert(attempts).values(**attempt))
             # Delivered: the intent has done its job. A failed attempt writes a new one.
             connection.execute(delete(outbox).where(outbox.c.job_id == job_id))
@@ -59,27 +58,26 @@ class AttemptService:
             owned = self._owned(connection, fence)
             if not owned: return False
             attempt, job = owned
-            version = (connection.execute(select(func.max(results.c.version)).where(results.c.job_id == job["id"])).scalar() or 0)+1
-            connection.execute(insert(results).values(job_id=job["id"], version=version, tenant_id=job["tenant_id"], data=response.model_dump(mode="json")))
+            add_result(connection, job, response)
             status = {"success": "succeeded", "succeeded": "succeeded", "needs_review": "succeeded", "partial": "partial"}.get(response.status, "failed")
             review_required = response.status != "success" or bool(response.processing_summary.get("quality", {}).get("requires_review"))
-            connection.execute(update(jobs).where(jobs.c.id == job["id"]).values(status=status, version=job["version"]+1, data={**job["data"], "status": status, "updated_at": utc_now(), "error": None, "review_required": review_required, "review_decision": None}))
+            update_job(connection, job, status, error=None, review_required=review_required, review_decision=None)
             connection.execute(update(attempts).where(attempts.c.id == attempt["id"]).values(status="completed", data={**attempt["data"], "completed_at": utc_now(), "provider_usage": response.processing_summary.get("provider_usage", {})}))
             return True
 
     def _finish_failure(self, connection, attempt, job, retryable, error):
         generation = job["data"].get("processing_generation", 0)
         history = connection.execute(select(attempts.c.data).where(attempts.c.job_id == job["id"])).scalars().all()
-        count = sum(item.get("generation", 0) == generation for item in history)
-        started = min(datetime.fromisoformat(item["started_at"]).timestamp() for item in history if item.get("generation", 0) == generation)
+        started_at = [datetime.fromisoformat(item["started_at"]).timestamp() for item in history if item.get("generation", 0) == generation]
+        count, started = len(started_at), min(started_at)
         retry = retryable and count < settings.processing_max_attempts and time.time()-started < settings.processing_deadline_seconds
         status = "queued" if retry else "failed"
         delay = min(120, settings.retry_base_seconds*2**(count-1)) * random.uniform(0.75, 1.25)
         available_at = time.time()+delay if retry else 0
         connection.execute(update(attempts).where(attempts.c.id == attempt["id"]).values(status="retryable" if retry else "failed", data={**attempt["data"], "failure_kind": "transient" if retryable else "permanent", "finished_at": utc_now()}))
-        connection.execute(update(jobs).where(jobs.c.id == job["id"]).values(status=status, version=job["version"]+1, data={**job["data"], "status": status, "error": error, "next_attempt_at": available_at, "updated_at": utc_now()}))
+        update_job(connection, job, status, error=error, next_attempt_at=available_at)
         if retry:
-            connection.execute(insert(outbox).values(id=uuid.uuid4().hex, job_id=job["id"], tenant_id=job["tenant_id"], published=False, available_at=available_at, attempts=0))
+            queue_job(connection, job["id"], job["tenant_id"], available_at)
         return retry
 
     def fail(self, fence, retryable=False, error="Processing failed."):

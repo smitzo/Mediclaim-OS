@@ -4,10 +4,9 @@ import re
 import unicodedata
 from collections import Counter
 from datetime import date
-from decimal import Decimal
 from pydantic import ValidationError
 from app.core.config import settings
-from app.core.money import money, TOLERANCE
+from app.core.money import TOLERANCE
 from app.core.schemas import ItemizedBillData, ValidationFinding
 from app.services.quality import REQUIRED, missing_fields
 
@@ -48,20 +47,19 @@ def validate_claim(data, evidence=None):
             add("required_field_missing", [f"{section}.{field}"], "Required field is missing.")
     for path, item in evidence.items():
         if item.verification == "missing_evidence": add("unsupported_field", [path], "This value was not found in the text of the PDF.")
-    identity, bill, discharge = (data.get(key, {}) for key in ("identity", "itemized_bill", "discharge_summary"))
+    identity, bill = data.get("identity", {}), data.get("itemized_bill", {})
     if identity.get("patient_name") and bill.get("patient_name") and normalize(identity["patient_name"]) != normalize(bill["patient_name"]):
-        add("patient_mismatch", ["identity.patient_name", "itemized_bill.patient_name"], "Patient identity differs between documents.")
-    for field in ("policy_number", "patient_name"):
-        values = [(section, payload.get(field)) for section, payload in data.items() if isinstance(payload, dict) and payload.get(field)]
-        if len({normalize(value) for _, value in values}) > 1 and field == "policy_number":
-            add("policy_mismatch", [f"{section}.{field}" for section, _ in values], "Policy identifiers differ between documents.")
+        add("patient_mismatch", ["identity.patient_name", "itemized_bill.patient_name"], "The patient name differs between documents.")
+    policies = {section: payload["policy_number"] for section, payload in data.items() if isinstance(payload, dict) and payload.get("policy_number")}
+    if len({normalize(value) for value in policies.values()}) > 1:
+        add("policy_mismatch", [f"{section}.policy_number" for section in policies], "The policy number differs between documents.")
     parsed = {}
     for section, fields in (("discharge_summary", ("admission_date", "discharge_date")), ("itemized_bill", ("bill_date",))):
         for field in fields:
             value = data.get(section, {}).get(field)
             if value:
                 try: parsed[field] = parse_date(value)
-                except ValueError: add("ambiguous_date", [f"{section}.{field}"], "Date cannot be normalized unambiguously.")
+                except ValueError: add("ambiguous_date", [f"{section}.{field}"], "This date can be read in more than one way, or not at all.")
     if parsed.get("admission_date") and parsed.get("discharge_date") and parsed["admission_date"] > parsed["discharge_date"]:
         add("date_order", ["discharge_summary.admission_date", "discharge_summary.discharge_date"], "Admission is after discharge.")
     _reconcile_bill(bill, "itemized_bill", add)
@@ -76,24 +74,20 @@ def _reconcile_bill(bill, prefix, add):
     if not bill: return
     try: model = ItemizedBillData.model_validate(bill)
     except ValidationError:
-        add("invalid_bill_schema", [prefix], "Billing fields do not match the monetary schema.")
+        add("invalid_bill_schema", [prefix], "Some bill amounts could not be read as numbers.")
         return
-    zero = Decimal("0")
     if model.line_items:
-        total = money(sum((item.amount for item in model.line_items), zero))
-        expected_subtotal = model.subtotal if model.subtotal is not None else total
-        if model.subtotal is not None and abs(total-model.subtotal) > TOLERANCE:
-            add("line_sum_mismatch", [f"{prefix}.line_items", f"{prefix}.subtotal"], "Line items do not reconcile with subtotal.")
-        expected_total = expected_subtotal+(model.tax or zero)-(model.discount or zero)
-        if model.total_amount is not None and abs(expected_total-model.total_amount) > TOLERANCE:
-            add("total_mismatch", [f"{prefix}.total_amount", f"{prefix}.line_items"], "Bill total does not reconcile with charges, tax, and discount.")
+        if model.subtotal is not None and abs(model.charged-model.subtotal) > TOLERANCE:
+            add("line_sum_mismatch", [f"{prefix}.line_items", f"{prefix}.subtotal"], "The charges do not add up to the subtotal.")
+        if model.total_amount is not None and abs(model.expected_total-model.total_amount) > TOLERANCE:
+            add("total_mismatch", [f"{prefix}.total_amount", f"{prefix}.line_items"], "The charges, tax and discount do not add up to the bill total.")
         counts = Counter((normalize(item.description), item.date, item.quantity, item.unit_price, item.amount) for item in model.line_items)
         if any(count > 1 for count in counts.values()):
-            add("duplicate_charge", [f"{prefix}.line_items"], "Repeated charges require review.")
+            add("duplicate_charge", [f"{prefix}.line_items"], "The same charge is listed more than once.")
     if model.total_amount is not None and model.insurance_payment is not None and model.patient_responsibility is not None:
-        paid = model.insurance_payment+(model.advance_paid or zero)+model.patient_responsibility
+        paid = model.insurance_payment+(model.advance_paid or 0)+model.patient_responsibility
         if abs(model.total_amount-paid) > TOLERANCE:
             fields = ["total_amount", "insurance_payment", "advance_paid", "patient_responsibility"]
-            add("payment_mismatch", [f"{prefix}.{field}" for field in fields], "Insurer payment, advance and patient balance do not reconcile with the total.")
+            add("payment_mismatch", [f"{prefix}.{field}" for field in fields], "The insurer payment, advance and patient share do not add up to the total.")
     if any(getattr(model, field) is not None and getattr(model, field) < 0 for field in ("subtotal", "tax", "discount", "total_amount", "insurance_payment", "advance_paid", "patient_responsibility")):
-        add("negative_amount", [prefix], "Negative amounts require a supported adjustment profile.")
+        add("negative_amount", [prefix], "The bill contains a negative amount.")

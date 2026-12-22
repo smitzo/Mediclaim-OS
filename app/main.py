@@ -131,4 +131,5 @@ def metrics(authorization: str | None = Header(default=None)):
 @app.get("/health/ready", tags=["Health"])
 def ready():
     checks = readiness()
-    return JSONResponse(status_code=200 if all(value == "ok" for value in checks.values()) else 503, content={"status": "ready" if all(value == "ok" for value in checks.values()) else "unavailable", "checks": checks})
+    ok = all(value == "ok" for value in checks.values())
+    return JSONResponse(status_code=200 if ok else 503, content={"status": "ready" if ok else "unavailable", "checks": checks})

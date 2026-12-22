@@ -27,7 +27,7 @@ def money(value: str) -> str:
 def heading(page: fitz.Page, title: str, number: int) -> None:
     page.draw_rect(fitz.Rect(42, 42, 78, 78), color=BLUE, fill=BLUE)
     page.insert_text((51, 68), "+", fontsize=30, color=(1, 1, 1), fontname="hebo")
-    page.insert_text((91, 56), "Sample Care", fontsize=12, color=BLUE, fontname="hebo")
+    page.insert_text((91, 56), "CityCare", fontsize=12, color=BLUE, fontname="hebo")
     page.insert_text((91, 73), "Hospital", fontsize=12, color=BLUE, fontname="hebo")
     page.insert_text((449, 65), "DEMO", fontsize=28, color=(0.83, 0.85, 0.88), fontname="hebo")
     page.insert_text((330, 89), "Fictional data for demonstration", fontsize=10, color=GRAY)
@@ -55,7 +55,7 @@ def main() -> None:
     identity, discharge, bill = data["identity"], data["discharge_summary"], data["itemized_bill"]
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
-    heading(page, "SAMPLE MEDICAL CLAIM", 1)
+    heading(page, "MEDICAL CLAIM FORM", 1)
     rows(page, [
         ("Patient name", identity["patient_name"]),
         ("Policy number", identity["policy_number"]),
@@ -103,7 +103,7 @@ def main() -> None:
         page.insert_text((411, y), money(value), fontsize=11, fontname="hebo", color=INK)
         y += 28
 
-    doc.set_metadata({"title": "Synthetic medical claim demo", "author": "ClaimOps", "subject": "Fictional demonstration data"})
+    doc.set_metadata({"title": "Synthetic medical claim demo", "author": "Mediclaim OS", "subject": "Fictional demonstration data"})
     pdf_path = ASSETS / bundle["filename"]
     doc.save(pdf_path, garbage=4, deflate=True, no_new_id=True)
     doc.close()

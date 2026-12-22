@@ -5,10 +5,10 @@ import os
 import shutil
 import sqlite3
 from pathlib import Path
-from sqlalchemy import select, update, delete, insert
+from sqlalchemy import select, update, delete
 from fastapi import HTTPException
 from app.db.schema_v1 import jobs, results, reviews, attempts, outbox, audits, idempotency
-from app.services.storage import utc_now
+from app.services.storage import record_audit
 
 
 def delete_claim(store, job_id, tenant_id, actor):
@@ -21,11 +21,14 @@ def delete_claim(store, job_id, tenant_id, actor):
             connection.execute(update(jobs).where(jobs.c.id == job_id).values(deleted=True, status="failed", claim_id="[deleted]", data=data, version=row["version"]+1))
             for table in (results, reviews, audits, attempts, outbox, idempotency):
                 connection.execute(delete(table).where(table.c.job_id == job_id))
-            import uuid
-            connection.execute(insert(audits).values(id=uuid.uuid4().hex, tenant_id=tenant_id, job_id=job_id, created_at=utc_now(), data={"action": "claim_deleted", "actor": actor}))
+            record_audit(connection, tenant_id, job_id, action="claim_deleted", actor=actor)
     # The tombstone is committed first; retrying deletion safely retries object cleanup.
     if key: store.documents.delete(key)
     return {"status": "deleted", "job_id": job_id}
+
+
+def _sha256(path):
+    with open(path, "rb") as content: return hashlib.file_digest(content, "sha256").hexdigest()
 
 
 def deletion_ledger(store):
@@ -43,9 +46,9 @@ def create_backup(store, destination):
         with sqlite3.connect(database) as output: source.driver_connection.backup(output)
     finally: source.close()
     os.chmod(database, 0o600)
-    manifest = {"version": 1, "database_sha256": hashlib.sha256(database.read_bytes()).hexdigest(), "objects": {}, "deleted_ids": deletion_ledger(store)}
+    manifest = {"version": 1, "database_sha256": _sha256(database), "objects": {}, "deleted_ids": deletion_ledger(store)}
     with store.db.engine.connect() as connection:
-        records = connection.execute(select(jobs).where(jobs.c.deleted.is_(False))).mappings().all()
+        records = connection.execute(select(jobs.c.id, jobs.c.tenant_id, jobs.c.object_key, jobs.c.checksum).where(jobs.c.deleted.is_(False))).mappings().all()
     for row in records:
         content = store.read_pdf(row["id"], row["tenant_id"])
         path = destination/"documents"/row["object_key"]
@@ -62,10 +65,10 @@ def restore_backup(source, target, latest_deleted_ids):
     source, target = Path(source), Path(target)
     if target.exists() and any(target.iterdir()): raise ValueError("Restore target must be empty.")
     manifest = json.loads((source/"manifest.json").read_text())
-    if hashlib.sha256((source/"claims.sqlite3").read_bytes()).hexdigest() != manifest["database_sha256"]: raise ValueError("Backup database checksum mismatch.")
+    if _sha256(source/"claims.sqlite3") != manifest["database_sha256"]: raise ValueError("Backup database checksum mismatch.")
     for key, checksum in manifest["objects"].items():
         validate_key(key)
-        if hashlib.sha256((source/"documents"/key).read_bytes()).hexdigest() != checksum: raise ValueError("Backup document checksum mismatch.")
+        if _sha256(source/"documents"/key) != checksum: raise ValueError("Backup document checksum mismatch.")
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     shutil.copy2(source/"claims.sqlite3", target/"claims.sqlite3")
     if (source/"documents").exists(): shutil.copytree(source/"documents", target/"documents")

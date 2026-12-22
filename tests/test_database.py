@@ -4,7 +4,7 @@ from alembic.config import Config
 from sqlalchemy import inspect, insert, select
 from sqlalchemy.exc import IntegrityError
 from app.db.database import Database
-from app.db.schema_v1 import tenants, users, memberships
+from app.db.schema_v1 import tenants, memberships
 
 
 def test_migration_and_rollback(tmp_path, monkeypatch):

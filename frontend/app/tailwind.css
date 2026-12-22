@@ -2,6 +2,9 @@
 
 @theme inline {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --color-ink-950: #080b1a;
+  --color-ink-900: #0c1024;
+  --color-ink-850: #12172f;
   --color-brand-50: #f6f3ff;
   --color-brand-100: #ece6ff;
   --color-brand-200: #d9d0ff;
@@ -14,46 +17,39 @@
   --color-brand-900: #2a1e66;
 }
 
-.demo-shell :where(a, button, select, [tabindex]):focus-visible,
-.workspace :where(a, button, select, input, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid #5b45c4;
+.workspace :where(a, button, select, input, textarea, summary, [tabindex]):focus-visible,
+.landing-screen :where(a, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-brand-600);
   outline-offset: 2px;
 }
 
-.demo-shell ::selection {
-  background: #ddd5ff;
+.workspace .landing-dark :where(a, button):focus-visible,
+.workspace :where(aside, header, dialog) :where(a, button):focus-visible {
+  outline-color: var(--color-brand-300);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .demo-shell *, .demo-shell *::before, .demo-shell *::after,
-  .workspace *, .workspace *::before, .workspace *::after {
-    animation: none !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+/* Dark surfaces: the landing hero, its closing section and the sign-in panel. */
+.night {
+  background:
+    radial-gradient(55% 60% at 80% 35%, rgba(124, 102, 224, 0.26), transparent 70%),
+    radial-gradient(45% 50% at 8% 0%, rgba(91, 69, 196, 0.24), transparent 70%),
+    var(--color-ink-950);
 }
 
-/* Landing page: dark cinematic hero, light content sections. */
-.landing :where(a, button):focus-visible {
-  outline: 2px solid #5b45c4;
-  outline-offset: 3px;
+.night-low {
+  background: radial-gradient(45% 80% at 50% 100%, rgba(124, 102, 224, 0.24), transparent 70%), var(--color-ink-950);
 }
 
-.landing .landing-dark :where(a, button):focus-visible,
-.workspace .landing-dark :where(a, button):focus-visible {
-  outline-color: #cfc3ff;
+.landing-grid {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px) 0 0 / 56px 56px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px) 0 0 / 56px 56px;
+  mask-image: radial-gradient(70% 65% at 50% 30%, black, transparent);
 }
 
 .landing ::selection {
-  background: #ddd5ff;
-  color: #0b1027;
-}
-
-.landing-hero {
-  background:
-    radial-gradient(60% 70% at 78% 38%, rgba(118, 84, 180, 0.34), transparent 70%),
-    radial-gradient(45% 55% at 8% 0%, rgba(64, 80, 180, 0.28), transparent 70%),
-    linear-gradient(180deg, #080c1d 0%, #070b1a 60%, #060915 100%);
+  background: var(--color-brand-300);
+  color: var(--color-ink-950);
 }
 
 @keyframes landing-rise {
@@ -65,18 +61,16 @@
   animation: landing-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .landing *, .landing *::before, .landing *::after {
-    animation: none !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
 html:has(.landing) {
+  background: var(--color-ink-950);
   scroll-behavior: smooth;
 }
 
 @media (prefers-reduced-motion: reduce) {
   html:has(.landing) { scroll-behavior: auto; }
+  .landing *, .landing *::before, .landing *::after,
+  .workspace *, .workspace *::before, .workspace *::after {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
 }

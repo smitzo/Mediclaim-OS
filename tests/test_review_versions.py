@@ -36,3 +36,19 @@ def test_reprocessing_starts_a_fresh_review_without_old_corrections(client, pdf_
     assert fresh["status"] == "needs_review" and fresh["corrected_data"] == {}
     assert client.put(path, json={"expected_version": 1, "result_version": 1, "status": "needs_review"}).status_code == 409
     assert client.put(path, json={"expected_version": 1, "result_version": 2, "status": "needs_review"}).status_code == 200
+
+
+def test_charge_sources_survive_a_save_and_must_match_the_charges(client, pdf_bytes):
+    _, owner = login(client)
+    job = routes.storage.create_job("charges", "claim.pdf", pdf_bytes, 1, owner["tenant_id"])
+    charge = lambda name: {"description": name, "amount": "10.00"}
+    result = ClaimResponse(claim_id="charges", status="success", extracted_data={"itemized_bill": {"line_items": [charge("A"), charge("B")]}})
+    routes.storage.save_result(job.job_id, result)
+    path = f"/api/claims/{job.job_id}/review"
+    payload = {"status": "needs_review", "expected_version": 0, "result_version": 1, "corrected_data": {"itemized_bill": {"line_items": [charge("B"), charge("C")]}}}
+    for wrong in ([1], [1, 1], [1, 2], [-1, None]):
+        assert client.put(path, json={**payload, "charge_sources": wrong}).status_code == 422
+    assert client.put(path, json={**payload, "charge_sources": [1, None]}).status_code == 200
+    assert client.get(path).json()["charge_sources"] == [1, None]
+    routes.storage.save_result(job.job_id, result)
+    assert client.get(path).json()["charge_sources"] is None, "a new extraction has its own charges"

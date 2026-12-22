@@ -20,7 +20,7 @@ function issues(result: ClaimResponse, findings: ValidationFinding[]): string[] 
 function Block({ title, rows, children }: { title: string; rows: Array<[string, string]>; children?: ReactNode }) {
   return (
     <section aria-label={title} className="min-w-0">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h2 className="text-sm font-semibold">{title}</h2>
       <dl className="mt-2 divide-y divide-slate-100 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="flex items-baseline justify-between gap-4 py-2">
@@ -79,7 +79,7 @@ export function ClaimSummary({ result, data, findings, open }: { result: ClaimRe
       {others.length ? (
         <div className="mt-6"><Block title="Other bills and receipts" rows={others.map((item, index) => [`${documentTypeLabel(item.document_type)} ${getText(item.bill_number) || index + 1}`, formatMoney(item.total_amount, item.currency ?? bill.currency)])} /></div>
       ) : null}
-      <h3 className="mt-6 text-sm font-semibold">Pages in this PDF</h3>
+      <h2 className="mt-6 text-sm font-semibold">Pages in this PDF</h2>
       <ol className="mt-2 flex max-h-32 flex-wrap gap-2 overflow-y-auto text-xs">
         {result.page_classification.map((page) => <li key={String(page.page_number)} title={humanize(String(page.description ?? ""))} className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-800">{Number(page.page_number) + 1}. {documentTypeLabel(page.document_type)}</li>)}
       </ol>

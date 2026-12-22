@@ -1,4 +1,29 @@
+import json
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+from app.services.review import approval_allowed
 from app.services.validation import validate_claim
+
+SHARED_CASES = json.loads(Path("evaluation/validation_cases.json").read_text())["cases"]
+
+
+def approval(findings):
+    """The outcome of approving as is, then with every finding acknowledged."""
+    for outcome, acknowledged, notes in (("allowed", [], ""), ("acknowledge", [item.id for item in findings], "Checked.")):
+        try: approval_allowed(findings, acknowledged, notes)
+        except HTTPException: continue
+        return outcome
+    return "blocked"
+
+
+@pytest.mark.parametrize("case", SHARED_CASES, ids=lambda case: case["name"])
+def test_cases_shared_with_the_browser_demo(case):
+    findings = validate_claim(case["data"])
+    assert sorted([item.code, item.fields] for item in findings) == sorted(case["findings"])
+    assert approval(findings) == case["approval"]
 
 
 def test_conflicting_identity_dates_duplicates_and_totals():

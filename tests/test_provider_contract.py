@@ -35,7 +35,7 @@ def test_gemini_supported_client_parts_and_usage(monkeypatch):
             assert kwargs["config"].system_instruction == "Return JSON"
             assert kwargs["contents"][0].parts[0].inline_data.data == b"synthetic-image"
             return SimpleNamespace(text='{"patient_name":"Synthetic"}', usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=7))
-    monkeypatch.setattr(llm_client.genai, "Client", Client)
+    monkeypatch.setattr("google.genai.Client", Client)
     with budget_scope() as budget:
         result = llm_client._call_gemini_json("Return JSON", [{"inline_data": {"data": base64.b64encode(b"synthetic-image").decode(), "mime_type": "image/png"}}, "text"], "configured-model", 100)
         assert result["patient_name"] == "Synthetic"

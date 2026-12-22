@@ -49,14 +49,22 @@ export type ClaimReview = {
   reviewer?: string | null;
   notes: string;
   corrected_data: Record<string, unknown>;
+  /** For each corrected charge, the position of the extracted charge it came from; null if a person added it. */
+  charge_sources?: Array<number | null> | null;
   updated_at: string;
 };
 
 export type ClaimQuery = { states: ClaimState[]; search: string; limit: number; offset: number };
 export type ClaimPage = { jobs: ClaimJob[]; total: number };
 export type ClaimSummary = { total: number; states: Partial<Record<ClaimState, number>> };
+export type ClaimOverview = {
+  /** One entry per day, oldest first, ending today. */
+  received: Array<{ date: string; claims: number }>;
+  review_reasons: Array<{ code: string; claims: number }>;
+  oldest_waiting: ClaimJob[];
+};
 export type UploadLimits = { max_upload_bytes: number; max_pdf_pages: number; max_batch_files: number };
-export type ReviewUpdate = Pick<ClaimReview, "status" | "notes" | "corrected_data" | "result_version" | "acknowledged_findings"> & { expected_version: number };
+export type ReviewUpdate = Pick<ClaimReview, "status" | "notes" | "corrected_data" | "charge_sources" | "result_version" | "acknowledged_findings"> & { expected_version: number };
 
 async function get<T>(path: string): Promise<T> {
   return parseResponse<T>(await apiFetch(path, { cache: "no-store" }));
@@ -75,6 +83,7 @@ export async function listClaims({ states, search, limit, offset }: ClaimQuery):
 }
 
 export const getClaimSummary = () => get<ClaimSummary>("/api/claims/summary");
+export const getClaimOverview = () => get<ClaimOverview>(`/api/claims/overview?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`);
 export const getUploadLimits = () => get<UploadLimits>("/api/limits");
 export const getClaim = (jobId: string) => get<ClaimJob>(claimPath(jobId));
 export const getClaimResult = (jobId: string) => get<ClaimResponse>(`${claimPath(jobId)}/result`);

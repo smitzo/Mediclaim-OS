@@ -1,46 +1,37 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { field, primaryButton, secondaryButton } from "@/components/ui";
-import { ClaimResponse, ClaimReview, ReviewStatus, getClaimDocument, getClaimReview, saveClaimReview } from "@/lib/api";
+import { ClaimResponse, ClaimReview, FieldEvidence, ReviewStatus, getClaimDocument } from "@/lib/api";
+import { ChargeSources, Draft, chargeSources, chargesOf, corrections, createDraft, sameValue, setPath, withCharges } from "@/lib/claim-draft";
 import { correctedData } from "@/lib/claim-export";
-import { fieldLabel, formatDateTime, fullFieldLabel, getRecord, sectionLabels } from "@/lib/claim-format";
+import { claimSections } from "@/lib/claim-fields";
+import { fieldLabel, formatDateTime, fullFieldLabel, sectionLabels } from "@/lib/claim-format";
+import type { ClaimsSource } from "@/lib/claims-source";
 import { ApiError } from "@/lib/http";
+import { SamplePage } from "./sample-page";
 
-const EDITABLE = ["identity", "discharge_summary", "itemized_bill"];
 // Values the pipeline adds, not values printed on the document.
 const HIDDEN = new Set(["extra_fields", "source_pages", "document_type"]);
-/** Fields a claim needs, so that a value the extraction missed can still be entered. */
-const REQUIRED: Record<string, Record<string, unknown>> = {
-  identity: { patient_name: null, policy_number: null },
-  discharge_summary: { admission_date: null, discharge_date: null, final_diagnosis: null, hospital_name: null },
-  itemized_bill: { total_amount: null, currency: null, line_items: [] },
-};
 const EMPTY_CHARGE = { date: null, description: "", quantity: null, unit_price: null, amount: null };
 const decisions: Array<[ReviewStatus, string]> = [["needs_review", "Still needs review"], ["corrected", "Corrected"], ["approved", "Approved"], ["rejected", "Rejected"]];
 
-type Data = Record<string, Record<string, unknown>>;
-
-function editable(data: Record<string, unknown>): Data {
-  return Object.fromEntries(EDITABLE.map((section) => [section, { ...REQUIRED[section], ...getRecord(data[section]) }]));
-}
 function leaves(value: unknown, path: string): Array<[string, unknown]> {
   if (Array.isArray(value)) return value.flatMap((item, index) => leaves(item, `${path}.${index}`));
   if (value && typeof value === "object") return Object.entries(value).filter(([key]) => !HIDDEN.has(key)).flatMap(([key, item]) => leaves(item, `${path}.${key}`));
   return [[path, value]];
 }
-const chargeCount = (data: Data) => Array.isArray(data.itemized_bill.line_items) ? data.itemized_bill.line_items.length : 0;
 
-export function ClaimReviewForm({ jobId, result, review, canReview, onSaved, onDirtyChange }: {
-  jobId: string; result: ClaimResponse; review: ClaimReview; canReview: boolean; onSaved: (review: ClaimReview) => void; onDirtyChange: (dirty: boolean) => void;
+export function ClaimReviewForm({ jobId, store, result, review, canReview, onSaved, onDirtyChange }: {
+  jobId: string; store: ClaimsSource; result: ClaimResponse; review: ClaimReview; canReview: boolean; onSaved: (review: ClaimReview) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
-  const original = useMemo(() => editable(result.extracted_data), [result]);
-  const [draft, setDraft] = useState(() => editable(correctedData(result, review)));
+  const original = useMemo(() => createDraft(result.extracted_data), [result]);
+  const [draft, setDraft] = useState(() => createDraft(correctedData(result, review)));
   const [current, setCurrent] = useState(review);
   const [saved, setSaved] = useState(() => ({ data: draft, review }));
   // Which extracted charge each row came from, so evidence stays right after rows are added or removed.
-  const [origins, setOrigins] = useState<Array<number | null>>(() => matchCharges(original, draft));
+  const [origins, setOrigins] = useState<ChargeSources>(() => chargeSources(review, original, draft));
   const [page, setPage] = useState(1);
   const [source, setSource] = useState("");
   const [saving, setSaving] = useState(false);
@@ -50,28 +41,20 @@ export function ClaimReviewForm({ jobId, result, review, canReview, onSaved, onD
   const findings = current.version ? current.validation_findings ?? [] : result.validation_findings ?? [];
   const flagged = new Set(findings.flatMap((finding) => finding.fields));
 
-  const dirty = canReview && (JSON.stringify(draft) !== JSON.stringify(saved.data) || current.status !== saved.review.status || current.notes !== saved.review.notes
+  const dirty = canReview && (!sameValue(draft, saved.data) || current.status !== saved.review.status || current.notes !== saved.review.notes
     || current.acknowledged_findings.join() !== saved.review.acknowledged_findings.join());
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
 
-  function edit(change: (data: Data) => void) {
-    setMessage("");
-    setDraft((previous) => { const next = structuredClone(previous); change(next); return next; });
-  }
-  function setValue(path: string, value: string) {
-    edit((data) => {
-      const parts = path.split(".");
-      let cursor: Record<string, unknown> = data;
-      for (const part of parts.slice(0, -1)) cursor = cursor[part] as Record<string, unknown>;
-      cursor[parts[parts.length - 1]] = value === "" && !path.endsWith(".description") ? null : value;
-    });
-  }
+  const edit = useCallback((change: (data: Draft) => Draft) => { setMessage(""); setDraft(change); }, []);
+  const setValue = useCallback((path: string, value: string) => {
+    edit((data) => setPath(data, path.split("."), value === "" && !path.endsWith(".description") ? null : value));
+  }, [edit]);
   function addCharge() {
-    edit((data) => { data.itemized_bill.line_items = [...(data.itemized_bill.line_items as unknown[] ?? []), { ...EMPTY_CHARGE }]; });
+    edit((data) => withCharges(data, [...chargesOf(data), EMPTY_CHARGE]));
     setOrigins((value) => [...value, null]);
   }
   function removeCharge(index: number) {
-    edit((data) => { (data.itemized_bill.line_items as unknown[]).splice(index, 1); });
+    edit((data) => withCharges(data, chargesOf(data).filter((_, position) => position !== index)));
     setOrigins((value) => value.filter((_, position) => position !== index));
   }
   function evidenceFor(path: string) {
@@ -82,16 +65,16 @@ export function ClaimReviewForm({ jobId, result, review, canReview, onSaved, onD
   }
 
   function accept(next: ClaimReview) {
-    const data = editable(correctedData(result, next));
-    setCurrent(next); setDraft(data); setSaved({ data, review: next }); setOrigins(matchCharges(original, data)); setConflict(false); setError("");
+    const data = createDraft(correctedData(result, next));
+    setCurrent(next); setDraft(data); setSaved({ data, review: next }); setOrigins(chargeSources(next, original, data)); setConflict(false); setError("");
     onSaved(next);
   }
   async function save() {
     setSaving(true); setError(""); setMessage("");
     try {
-      const corrections = Object.fromEntries(EDITABLE.filter((section) => JSON.stringify(draft[section]) !== JSON.stringify(original[section])).map((section) => [section, draft[section]]));
-      accept(await saveClaimReview(jobId, {
-        status: current.status, notes: current.notes, corrected_data: corrections, expected_version: current.version,
+      const changes = corrections(original, draft);
+      accept(await store.saveReview(jobId, {
+        status: current.status, notes: current.notes, corrected_data: changes, charge_sources: changes.itemized_bill?.line_items ? origins : null, expected_version: current.version,
         result_version: current.result_version, acknowledged_findings: current.acknowledged_findings,
       }));
       setMessage("Review saved.");
@@ -101,59 +84,40 @@ export function ClaimReviewForm({ jobId, result, review, canReview, onSaved, onD
     } finally { setSaving(false); }
   }
   async function reload() {
-    try { accept(await getClaimReview(jobId)); }
+    try { const latest = await store.review(jobId); if (latest) accept(latest); }
     catch (exc) { setError(exc instanceof Error ? exc.message : "The saved review could not be loaded."); }
   }
 
-  function input([path, value]: [string, unknown]) {
-    const evidence = evidenceFor(path);
-    const label = fieldLabel(path);
-    const id = `field-${path}`;
-    const long = String(value ?? "").length > 70;
-    const shared = {
-      id, disabled: !canReview, value: value === null || value === undefined ? "" : String(value),
-      onChange: (event: { target: { value: string } }) => setValue(path, event.target.value),
-      onFocus: () => { if (evidence?.source_page) { setSource(path); setPage(evidence.source_page); } },
-      className: `${field} mt-1 ${long ? "py-2 leading-5" : "h-10"} ${flagged.has(path) ? "!border-amber-500 !bg-amber-50" : ""}`,
-    };
-    return (
-      <div key={path}>
-        <div className="flex min-h-6 items-center justify-between gap-2 text-xs">
-          <label htmlFor={id} className="font-medium text-slate-700">{label}</label>
-          {evidence?.source_page ? <button type="button" aria-label={`Show page ${evidence.source_page} for ${label}`} aria-pressed={source === path} onClick={() => { setSource(path); setPage(evidence.source_page!); }} className="min-h-6 shrink-0 rounded px-1 font-semibold text-brand-700 hover:underline">Page {evidence.source_page}</button>
-            : value !== null && value !== "" && evidence?.verification !== "derived" ? <span className="shrink-0 text-slate-600">No source found</span>
-            : evidence?.verification === "derived" ? <span className="shrink-0 text-slate-600">Calculated</span> : null}
-        </div>
-        {long ? <textarea rows={3} {...shared} /> : <input inputMode={/amount|price|quantity|subtotal|tax|discount|payment$|paid|responsibility/.test(path) && !path.endsWith("payment_method") ? "decimal" : undefined} {...shared} />}
-      </div>
-    );
-  }
+  const show = useCallback((path: string, next: number) => { setSource(path); setPage(next); }, []);
+  const input = ([path, value]: [string, unknown]) => (
+    <ReviewField key={path} path={path} value={value} evidence={evidenceFor(path)} disabled={!canReview} flagged={flagged.has(path)} selected={source === path} onChange={setValue} onShow={show} />
+  );
 
   const evidenceText = source ? evidenceFor(source)?.supporting_text : "";
   return (
     <section aria-labelledby="review-heading" className="mt-8 border-t border-slate-200 pt-6">
-      <h3 id="review-heading" className="text-lg font-semibold tracking-tight">{canReview ? "Compare with the PDF" : "Extracted values and PDF"}</h3>
+      <h2 id="review-heading" className="text-lg font-semibold tracking-tight">{canReview ? "Compare with the PDF" : "Extracted values and PDF"}</h2>
       <p className="mt-1 text-sm text-slate-600">
         {canReview ? "Select a field to open the page its value came from." : "Your role can view this review but not change it."}
         {current.version ? ` Last saved by ${current.reviewer ?? "a reviewer"}, ${formatDateTime(current.updated_at)}.` : ""}
       </p>
       <div className="mt-4 grid gap-5 lg:grid-cols-2">
         <div className="min-w-0">
-          <PdfPage jobId={jobId} page={page} />
+          {store.sample ? <SamplePage claim={store.sample(jobId)} page={page} source={source} onPage={(next) => { setPage(next); setSource(""); }} /> : <PdfPage jobId={jobId} page={page} />}
           {source ? <p aria-live="polite" className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm leading-6 text-slate-700"><strong className="font-semibold">{fieldLabel(source)}, page {page}:</strong> <span className="whitespace-pre-wrap break-words">{evidenceText || "Matched by wording on this page."}</span></p> : null}
         </div>
         <div className="max-h-[640px] min-w-0 space-y-6 overflow-y-auto pr-1">
-          {EDITABLE.map((section) => {
+          {claimSections.map((section) => {
             const { line_items: _, ...values } = draft[section];
             return (
               <fieldset key={section} className="min-w-0">
                 <legend className="text-sm font-semibold">{sectionLabels[section]}</legend>
                 <div className="mt-2 grid gap-3 sm:grid-cols-2">{leaves(values, section).map(input)}</div>
                 {section === "itemized_bill" ? <>
-                  {Array.from({ length: chargeCount(draft) }, (_, index) => (
+                  {chargesOf(draft).map((charge, index) => (
                     <fieldset key={index} className="mt-4 rounded-xl border border-slate-200 p-3">
                       <legend className="px-1 text-xs font-semibold text-slate-700">Charge {index + 1}</legend>
-                      <div className="grid gap-3 sm:grid-cols-2">{leaves((draft.itemized_bill.line_items as unknown[])[index], `itemized_bill.line_items.${index}`).map(input)}</div>
+                      <div className="grid gap-3 sm:grid-cols-2">{leaves(charge, `itemized_bill.line_items.${index}`).map(input)}</div>
                       {canReview ? <button type="button" onClick={() => removeCharge(index)} aria-label={`Remove charge ${index + 1}`} className="mt-3 inline-flex min-h-8 items-center gap-1.5 rounded text-xs font-semibold text-rose-800 hover:underline"><Trash2 aria-hidden="true" className="h-3.5 w-3.5" /> Remove</button> : null}
                     </fieldset>
                   ))}
@@ -168,7 +132,7 @@ export function ClaimReviewForm({ jobId, result, review, canReview, onSaved, onD
       {findings.length ? (
         <fieldset className="mt-6">
           <legend className="text-sm font-semibold">Problems found ({findings.length})</legend>
-          {canReview ? <p className="mt-1 text-sm text-slate-600">Tick each one you have checked. Approval needs every remaining problem ticked and a note.</p> : null}
+          {canReview ? <p className="mt-1 text-sm text-slate-600">Correct missing or conflicting values before approving. Tick any other problem once you have checked it, and add a note.</p> : null}
           <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
             {findings.map((finding) => (
               <label key={finding.id} className="flex gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
@@ -202,19 +166,33 @@ export function ClaimReviewForm({ jobId, result, review, canReview, onSaved, onD
   );
 }
 
-/** Pair saved charge rows with extracted ones: same position when nothing was added or removed, else by content. */
-function matchCharges(original: Data, draft: Data): Array<number | null> {
-  const from = (original.itemized_bill.line_items as unknown[] ?? []).map((item) => JSON.stringify(item));
-  const to = (draft.itemized_bill.line_items as unknown[] ?? []).map((item) => JSON.stringify(item));
-  if (from.length === to.length) return to.map((_, index) => index);
-  const used = new Set<number>();
-  return to.map((row) => {
-    const index = from.findIndex((item, position) => item === row && !used.has(position));
-    if (index < 0) return null;
-    used.add(index);
-    return index;
-  });
-}
+/** One value beside the page it was read from. Memoised: a long bill has hundreds, and typing changes one. */
+const ReviewField = memo(function ReviewField({ path, value, evidence, disabled, flagged, selected, onChange, onShow }: {
+  path: string; value: unknown; evidence?: FieldEvidence; disabled: boolean; flagged: boolean; selected: boolean; onChange: (path: string, value: string) => void; onShow: (path: string, page: number) => void;
+}) {
+  const label = fieldLabel(path);
+  const id = `field-${path}`;
+  const page = evidence?.source_page;
+  const text = value === null || value === undefined ? "" : String(value);
+  const long = text.length > 70;
+  const shared = {
+    id, disabled, value: text,
+    onChange: (event: { target: { value: string } }) => onChange(path, event.target.value),
+    onFocus: () => { if (page) onShow(path, page); },
+    className: `${field} mt-1 ${long ? "py-2 leading-5" : "h-10"} ${flagged ? "!border-amber-500 !bg-amber-50" : ""}`,
+  };
+  const note = evidence?.verification === "derived" ? "Calculated" : value !== null && value !== "" ? "No source found" : "";
+  return (
+    <div>
+      <div className="flex min-h-6 items-center justify-between gap-2 text-xs">
+        <label htmlFor={id} className="font-medium text-slate-700">{label}</label>
+        {page ? <button type="button" aria-label={`Show page ${page} for ${label}`} aria-pressed={selected} onClick={() => onShow(path, page)} className="min-h-6 shrink-0 rounded px-1 font-semibold text-brand-700 hover:underline">Page {page}</button>
+          : note ? <span className="shrink-0 text-slate-600">{note}</span> : null}
+      </div>
+      {long ? <textarea rows={3} {...shared} /> : <input inputMode={/amount|price|quantity|subtotal|tax|discount|payment$|paid|responsibility/.test(path) && !path.endsWith("payment_method") ? "decimal" : undefined} {...shared} />}
+    </div>
+  );
+});
 
 function PdfPage({ jobId, page }: { jobId: string; page: number }) {
   const [url, setUrl] = useState("");

@@ -6,6 +6,7 @@ from sqlalchemy import select, insert
 from app.core.schemas import ClaimJob, ClaimResponse, ClaimReview
 from app.db.schema_v1 import tenants, users, memberships, jobs, results, reviews
 from app.services.documents import object_key
+from app.services.storage import pack_result
 
 
 def inspect_legacy(source, tenant_map=None):
@@ -15,11 +16,12 @@ def inspect_legacy(source, tenant_map=None):
     accounts = json.loads(account_path.read_text()) if account_path.exists() else []
     known = {a["tenant_id"] for a in accounts}
     claims = []
-    for path in sorted((source/"jobs").glob("*.json")):
-        job = ClaimJob(**json.loads(path.read_text()))
+    for record in sorted((source/"jobs").glob("*.json")):
+        job = ClaimJob(**json.loads(record.read_text()))
         job.tenant_id = mapping.get(job.tenant_id, job.tenant_id)
         if job.tenant_id not in known: raise ValueError("Ambiguous legacy tenant ownership; provide a verified tenant mapping.")
-        pdf = (source/"uploads"/f"{job.job_id}.pdf").read_bytes()
+        path = source/"uploads"/f"{job.job_id}.pdf"
+        pdf = path.read_bytes()
         if not pdf.startswith(b"%PDF"): raise ValueError("Invalid legacy PDF.")
         if job.file_size_bytes != len(pdf): raise ValueError("Legacy document size mismatch.")
         result_path, review_path = source/"results"/f"{job.job_id}.json", source/"reviews"/f"{job.job_id}.json"
@@ -27,7 +29,8 @@ def inspect_legacy(source, tenant_map=None):
         review = ClaimReview(**json.loads(review_path.read_text())) if review_path.exists() else None
         if review and mapping.get(review.tenant_id, review.tenant_id) != job.tenant_id: raise ValueError("Review tenant ownership mismatch.")
         if review: review.tenant_id = job.tenant_id
-        claims.append((job, pdf, result, review))
+        # The PDF itself is read again on import: a large archive does not fit in memory.
+        claims.append((job, path, hashlib.sha256(pdf).hexdigest(), result, review))
     return accounts, claims
 
 
@@ -48,18 +51,19 @@ def apply_import(store, accounts, claims):
                     connection.execute(insert(users).values(**{k: account[k] for k in ("username", "password_hash", "salt", "created_at")}))
                     connection.execute(insert(memberships).values(tenant_id=tenant, username=account["username"], role=account.get("role", "uploader")))
                     counts["accounts"] += 1
-            for job, pdf, result, review in claims:
-                checksum = hashlib.sha256(pdf).hexdigest()
+            for job, path, checksum, result, review in claims:
                 previous = connection.execute(select(jobs).where(jobs.c.id == job.job_id)).mappings().first()
                 if previous:
                     if previous["tenant_id"] != job.tenant_id or previous["checksum"] != checksum or previous["claim_id"] != job.claim_id:
                         raise ValueError("Conflicting imported job.")
                     continue
+                pdf = path.read_bytes()
+                if hashlib.sha256(pdf).hexdigest() != checksum: raise ValueError("Legacy document changed during the import.")
                 key = object_key(job.tenant_id, job.job_id)
                 store.documents.put(key, pdf)
                 created_objects.append(key)
                 connection.execute(insert(jobs).values(id=job.job_id, tenant_id=job.tenant_id, claim_id=job.claim_id, status=job.status, created_at=job.created_at, version=1, deleted=False, object_key=key, checksum=checksum, data=job.model_dump()))
-                if result: connection.execute(insert(results).values(job_id=job.job_id, tenant_id=job.tenant_id, version=1, data=result.model_dump(mode="json")))
+                if result: connection.execute(insert(results).values(job_id=job.job_id, tenant_id=job.tenant_id, version=1, data=pack_result(result)))
                 if review: connection.execute(insert(reviews).values(job_id=job.job_id, tenant_id=job.tenant_id, version=1, data=review.model_dump()))
                 counts["jobs"] += 1
         return counts

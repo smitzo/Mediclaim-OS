@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import secrets
 import time
-from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import select, insert, update, delete
 from sqlalchemy.exc import IntegrityError
@@ -37,8 +36,8 @@ def _verify_password(password, salt, stored):
 
 
 class AuthStore:
-    def __init__(self, base_dir: str | Path, database: Database | None = None):
-        self.db = database or Database(settings.database_url or f"sqlite:///{Path(settings.data_dir)}/claims.sqlite3", initialize=settings.app_env != "production")
+    def __init__(self, database: Database):
+        self.db = database
 
     @staticmethod
     def _limit_keys(address, network, username):
@@ -59,13 +58,7 @@ class AuthStore:
         blocked = False
         for key, limit in self._limit_keys(address, network or address, username.strip().lower()).items():
             with self.db.transaction() as connection:
-                increment = update(auth_limits).where(auth_limits.c.key == key).values(count=auth_limits.c.count+1)
-                if not connection.execute(increment).rowcount:
-                    try:
-                        with connection.begin_nested():
-                            connection.execute(insert(auth_limits).values(key=key, count=1, window_start=now))
-                    except IntegrityError:
-                        connection.execute(increment)
+                self.db.increment(connection, auth_limits, key, initial={"window_start": now}, count=1)
                 count = connection.execute(select(auth_limits.c.count).where(auth_limits.c.key == key)).scalar() or 0
             blocked = blocked or count > limit
         if blocked:
@@ -175,4 +168,4 @@ class AuthStore:
         return AuthSession(token=token, csrf_token=csrf, expires_at=expires, **data)
 
 
-auth_store = AuthStore(Path(settings.data_dir)/"auth", storage.db)
+auth_store = AuthStore(storage.db)

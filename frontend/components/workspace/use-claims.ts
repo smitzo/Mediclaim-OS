@@ -12,8 +12,8 @@ const MAX_POLL_MS = 30_000;
  * being processed. Refreshing replaces only the rows and counts: filters,
  * page, selection and the open claim belong to the caller and are never reset.
  */
-export function useClaims(source: ClaimsSource, openJob: ClaimJob | null, onJobs: (jobs: ClaimJob[]) => void) {
-  const [states, setStates] = useState<ClaimState[]>([]);
+export function useClaims(source: ClaimsSource, openJob: ClaimJob | null, onJobs: (jobs: ClaimJob[]) => void, initialStates: ClaimState[] = []) {
+  const [states, setStates] = useState<ClaimState[]>(initialStates);
   const [searchText, setSearchText] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -84,11 +84,15 @@ export function useClaims(source: ClaimsSource, openJob: ClaimJob | null, onJobs
   }, [active, completed, refresh]);
 
   return {
-    states, searchText, page, list, summary, loading, error, refresh, setSearchText, setPage,
+    states, searchText, page, list, summary, loading, error, completed, refresh, setSearchText, setPage,
     toggleState(state: ClaimState) {
       setStates((current) => current.includes(state) ? current.filter((item) => item !== state) : [...current, state]);
       setPage(0);
     },
-    clearStates() { setStates([]); setPage(0); },
+    showStates(next: ClaimState[]) {
+      if (states.join() === next.join()) return; // Coming back from a claim keeps the page.
+      setStates(next);
+      setPage(0);
+    },
   };
 }

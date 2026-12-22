@@ -25,6 +25,9 @@ def test_import_preserves_ids_and_is_repeatable(client, tmp_path, pdf_bytes):
     assert apply_import(target, accounts, claims)["jobs"] == 0
     assert target.get_job(job.job_id).created_at == job.created_at
     assert target.read_pdf(job.job_id) == pdf_bytes
+    (source/f"uploads/{job.job_id}.pdf").write_bytes(pdf_bytes+b"changed")
+    with pytest.raises(ValueError, match="changed during"): apply_import(ClaimStorage(tmp_path/"other"), accounts, claims)
+    (source/f"uploads/{job.job_id}.pdf").write_bytes(pdf_bytes)
     job.tenant_id = "default"
     (source/f"jobs/{job.job_id}.json").write_text(job.model_dump_json())
     with pytest.raises(ValueError, match="ownership"): inspect_legacy(source)

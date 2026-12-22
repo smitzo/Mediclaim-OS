@@ -50,6 +50,15 @@ def build_evidence(data, texts, document_map, methods):
     return evidence
 
 
+def evidence_maps(evidence):
+    """The two per-field summaries in processing_summary; both follow from the evidence itself."""
+    return {
+        "field_confidence": {path: None for path in evidence},
+        "field_citations": {path: {"source_pages": [item.source_page], "source": "text_span", "supporting_text": item.supporting_text}
+                            for path, item in evidence.items() if item.verification == "text_match"},
+    }
+
+
 def _locate(entry, value, pages, texts):
     for pattern in _patterns(value):
         for page in pages:

@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-import pytest
 from app.services.provider_budget import ProviderBudget, ProviderBudgetExceeded
 from app.services.quality import missing_fields, quality_summary
 from app.core.schemas import IdentityData

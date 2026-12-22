@@ -1,150 +1,108 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import fixture from "../public/demo/sample-claim.json";
 
-const show = (page: Page) => page.getByRole("button", { name: "Show extracted values", exact: true });
-async function runSample(page: Page) {
-  await show(page).click();
-  await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
-}
-
-test("runs the matching sample without any backend request or browser error", async ({ page }) => {
-  const errors: string[] = [];
-  const apiRequests: string[] = [];
+test("the demo opens on a full dashboard without an account or API request", async ({ page }) => {
+  const errors: string[] = [], requests: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests.push(request.url()); });
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/")) requests.push(request.url()); });
   await page.goto("/demo");
-  await expect(show(page)).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
-  await runSample(page);
-  await expect(page.getByRole("region", { name: "Patient & policy", exact: true })).toContainText("Aarya Mehta");
-  await expect(page.getByRole("region", { name: "Discharge summary", exact: true })).toContainText("12 Oct 2026");
-  await expect(page.getByRole("table")).toContainText("₹48,500");
-  await expect(page.getByRole("status")).toContainText("Sample claim loaded");
-  await expect(page.getByText("The results are prepared in advance")).toBeVisible();
-  await expect(page.getByRole("img", { name: /Claim form, page 1/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  await expect(page.getByText("These claims are fictional.")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Claims received per day" }).getByRole("row")).toHaveCount(15);
+  await page.getByRole("button", { name: /^Needs review/ }).click();
+  await expect(page.getByText("1–7 of 7")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Retry|Delete|Upload)/ })).toHaveCount(0);
+  expect(requests).toEqual([]);
   expect(errors).toEqual([]);
-  expect(apiRequests).toEqual([]);
 });
 
-test("source references navigate to the matching page and zoom resets", async ({ page }) => {
-  await page.goto("/demo");
-  await runSample(page);
-  await page.getByRole("button", { name: "View source page 2 for discharge summary" }).click();
-  await expect(page.getByLabel("Page", { exact: true })).toHaveValue("2");
-  await expect(page.getByRole("button", { name: "View page 2: Discharge" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("img", { name: /Discharge, page 2/ })).toBeVisible();
-  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Reset zoom" })).toHaveText("125%");
-  await page.getByRole("button", { name: "View source page 3 for itemised bill" }).click();
-  await expect(page.getByLabel("Page", { exact: true })).toHaveValue("3");
-  await expect(page.getByRole("link", { name: "Open PDF at page 3 in a new tab" })).toHaveAttribute("href", /#page=3$/);
-  await page.getByRole("button", { name: "Start over", exact: true }).click();
-  await expect(page.getByLabel("Page", { exact: true })).toHaveValue("1");
-  await expect(page.getByRole("button", { name: "Reset zoom" })).toHaveText("100%");
-  await expect(show(page)).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
+test("a visitor finds a missed charge on the page, adds it and approves the claim", async ({ page }) => {
+  await page.goto("/demo#claim/demo-mira-nair");
+  await page.getByRole("button", { name: "3. Hospital bill" }).click();
+  await expect(page.getByRole("region", { name: "Hospital bill, page 3" })).toContainText("Ambulance");
+  await page.getByLabel("Decision").selectOption("approved");
+  await page.getByRole("button", { name: "Save review" }).click();
+  await expect(page.getByText("Correct the missing or conflicting values before approving.")).toBeVisible();
+  await page.getByRole("button", { name: "Add charge" }).click();
+  await page.getByLabel("Charge 8: description", { exact: true }).fill("Ambulance");
+  await page.getByLabel("Charge 8: amount", { exact: true }).fill("1500");
+  await page.getByRole("button", { name: "Save review" }).click();
+  await expect(page.getByText("Review saved.")).toBeVisible();
+  await page.getByRole("button", { name: "Back to claims" }).click();
+  await page.goto("/demo#claims/needs_review");
+  await expect(page.getByText("1–6 of 6")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("1–7 of 7")).toBeVisible();
 });
 
-test("keyboard tabs and exports preserve the exact displayed result and original PDF", async ({ page }) => {
-  await page.goto("/demo");
-  await runSample(page);
-  const summary = page.getByRole("tab", { name: "Summary", exact: true });
-  await summary.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "JSON", exact: true })).toBeFocused();
-  await expect(page.getByRole("tabpanel")).toContainText('"result_source": "prepared_sample"');
-  await page.keyboard.press("Home");
-  await expect(summary).toBeFocused();
-  const jsonDownload = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export JSON" }).click();
-  const downloaded = await jsonDownload;
-  expect(downloaded.suggestedFilename()).toBe(`${fixture.result.claim_id}-result.json`);
-  expect(JSON.parse(await readFile((await downloaded.path())!, "utf8"))).toEqual(fixture.result);
-  const pdfDownload = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Download sample PDF", exact: true }).click();
-  const pdf = await pdfDownload;
-  expect(pdf.suggestedFilename()).toBe(fixture.filename);
-  const pdfBytes = await readFile((await pdf.path())!);
-  expect(pdfBytes.subarray(0, 5).toString()).toBe("%PDF-");
-  expect(pdfBytes).toEqual(await readFile("public/demo/sample-medical-claim.pdf"));
+test("selecting a field highlights it on its page", async ({ page }) => {
+  await page.goto("/demo#claim/demo-ishaan-kapoor");
+  await page.getByLabel("Admission date", { exact: true }).focus();
+  const sheet = page.getByRole("region", { name: "Discharge summary, page 2" });
+  await expect(sheet.locator("dl > div").filter({ hasText: "Admission date" })).toHaveClass(/bg-brand-200/);
 });
 
-test("reset cancels pending results and permits a fresh run", async ({ page }) => {
-  let release!: () => void;
-  let requested!: () => void;
-  let finished!: () => void;
-  let first = true;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  const started = new Promise<void>((resolve) => { requested = resolve; });
-  const served = new Promise<void>((resolve) => { finished = resolve; });
-  await page.route("**/demo/sample-claim.json", async (route) => {
-    if (first) {
-      first = false;
-      requested();
-      await gate;
-      await route.fulfill({ json: fixture }).catch(() => {});
-      finished();
-    } else await route.fulfill({ json: fixture });
-  });
-  await page.goto("/demo");
-  await show(page).click();
-  await started;
-  await expect(page.getByRole("button", { name: "Loading…" })).toBeDisabled();
-  await page.getByRole("button", { name: "Start over", exact: true }).click();
-  release();
-  await served;
-  await expect(show(page)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
-  await runSample(page);
+test("the claim with a real PDF shows its page images and exports", async ({ page }) => {
+  await page.goto("/demo#claim/demo-aarya-mehta-pdf");
+  const image = page.getByRole("img", { name: /of the fictional claim/ });
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "JSON" }).click();
+  expect(await readFile((await (await download).path())!, "utf8")).toContain("Aarya Mehta");
 });
 
-const failures = [
-  { name: "missing PDF", path: "**/demo/sample-medical-claim.pdf", status: 404, body: "missing" },
-  { name: "missing results", path: "**/demo/sample-claim.json", status: 404, body: "missing" },
-  { name: "invalid PDF", path: "**/demo/sample-medical-claim.pdf", status: 200, body: "<html>not a PDF</html>" },
-  { name: "malformed JSON", path: "**/demo/sample-claim.json", status: 200, body: "{" },
-  { name: "mismatched claim", path: "**/demo/sample-claim.json", status: 200, body: JSON.stringify({ ...fixture, result: { ...fixture.result, claim_id: "WRONG" } }) },
-];
-for (const failure of failures) {
-  test(`recovers from ${failure.name} without displaying success`, async ({ page }) => {
-    await page.route(failure.path, (route) => route.fulfill({ status: failure.status, body: failure.body, contentType: "application/json" }));
-    await page.goto("/demo");
-    await show(page).click();
-    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Export JSON" })).toHaveCount(0);
-    await page.unroute(failure.path);
-    await page.getByRole("button", { name: "Try again", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
-  });
-}
-
-test("a failed page preview offers the original PDF and can be retried", async ({ page }) => {
-  await page.route("**/demo/page-1.png*", (route) => route.fulfill({ status: 404 }));
-  await page.goto("/demo");
-  await expect(page.getByText("Page preview unavailable.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open the original PDF" })).toHaveAttribute("href", /#page=1$/);
-  await page.unroute("**/demo/page-1.png*");
-  await page.getByRole("button", { name: "Retry preview" }).click();
-  await expect(page.getByRole("img", { name: /Claim form, page 1/ })).toBeVisible();
-});
-
-test("narrow screens and JSON stay within the page width", async ({ page }) => {
+test("every demo claim opens and fits a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   await page.goto("/demo");
-  const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-  expect(await noOverflow()).toBe(true);
-  await runSample(page);
-  expect(await noOverflow()).toBe(true);
-  await page.getByRole("tab", { name: "JSON", exact: true }).click();
-  expect(await noOverflow()).toBe(true);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  expect(await fits()).toBe(true);
+  await page.goto("/demo#claims");
+  for (let number = 0; number < 3; number += 1) {
+    await expect(page.getByText(new RegExp(`^${number * 10 + 1}–`))).toBeVisible();
+    const buttons = page.getByRole("button", { name: /^Open claim/ });
+    for (let index = 0; index < await buttons.count(); index += 1) {
+      await buttons.nth(index).click();
+      await expect(page.getByRole("heading", { level: 1, name: /^CLM-DEMO/ })).toBeVisible();
+      expect(await fits()).toBe(true);
+      await page.getByRole("button", { name: "Back to claims" }).click();
+    }
+    if (number < 2) await page.getByRole("button", { name: "Next" }).click();
+  }
 });
 
-test("the sample leads to sign-in and back", async ({ page }) => {
-  await page.route("**/api/**", (route) => route.fulfill({ status: 401, json: { detail: "Not authenticated" } }));
+test("the demo leads to registration and back to the landing page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.route("**/api/**", (route) => route.fulfill({ status: 401, json: { detail: "Authentication required." } }));
   await page.goto("/demo");
-  await page.getByRole("link", { name: "Open workspace", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
-  await page.getByRole("link", { name: "See one sample claim without signing in" }).click();
-  await expect(page.getByRole("heading", { name: "Sample claim", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Exit" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Stop retyping claims.");
+  await page.goto("/demo");
+  await page.getByRole("link", { name: "Create a workspace" }).click();
+  await expect(page.getByLabel("Company name")).toBeVisible();
+});
+
+test("a replaced charge keeps every other charge on its own evidence after saving", async ({ page }) => {
+  await page.goto("/demo#claim/demo-mira-nair");
+  const first = page.getByLabel("Charge 1: description", { exact: true });
+  await expect(first).toHaveValue("Registration and admission");
+  await page.getByRole("button", { name: "Remove charge 1", exact: true }).click();
+  await page.getByRole("button", { name: "Add charge" }).click();
+  await page.getByLabel("Charge 7: description", { exact: true }).fill("Ambulance");
+  await page.getByLabel("Charge 7: amount", { exact: true }).fill("1500");
+  await page.getByRole("button", { name: "Save review" }).click();
+  await expect(page.getByText("Review saved.")).toBeVisible();
+
+  const check = async () => {
+    await expect(first).toHaveValue("Ward bed and nursing");
+    await page.getByRole("button", { name: "Show page 3 for Charge 1: description" }).click();
+    await expect(page.getByText("Charge 2: description: Ward bed and nursing")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Show page 3 for Charge 7: amount" })).toHaveCount(0);
+  };
+  await check();
+  await page.getByRole("button", { name: "Back to claims" }).click();
+  await page.goBack();
+  await check();
 });

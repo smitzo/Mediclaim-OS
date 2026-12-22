@@ -5,9 +5,8 @@ import { useEffect, useRef } from "react";
 const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
 
 /**
- * Muted, looping product tour. It starts on its own only when it scrolls into
- * view and the visitor has not asked for reduced motion; otherwise the poster
- * stays up until the visitor presses play. Native controls stay visible.
+ * The product video. It starts muted when it scrolls into view, unless the visitor
+ * asked for reduced motion; then the poster stays until they press play.
  */
 export function IntroVideo() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -44,14 +43,14 @@ export function IntroVideo() {
   return (
     <video
       ref={videoRef}
-      className="block aspect-video w-full bg-[#070b1a]"
+      className="block aspect-video w-full rounded-[18px] bg-ink-950"
       poster="/media/intro.jpg"
       preload="metadata"
       muted
       loop
       playsInline
       controls
-      aria-describedby="intro-video-description"
+      aria-label="A reviewer finds a missing ₹1,500 ambulance charge in the demo workspace, adds it from the bill and approves the claim"
     >
       <source src="/media/intro.mp4" type="video/mp4" />
     </video>

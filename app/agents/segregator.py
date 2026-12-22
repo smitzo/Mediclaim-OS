@@ -14,7 +14,7 @@ from app.core.schemas import (
 )
 from app.services.document_safety import inspect_pages
 from app.services.provider_budget import ProviderBudgetExceeded
-from app.utils.llm_client import ProviderNotConfigured, ProviderTransientError, as_untrusted, build_vision_message, call_llm_json, call_llm_json_text_only, provider_configured
+from app.utils.llm_client import ProviderNotConfigured, ProviderTransientError, as_untrusted, build_vision_message, call_llm_json, provider_configured
 from app.utils.pdf_utils import extract_page_texts, find_hidden_text, get_page_count, render_selected_pages_to_base64
 
 logger = logging.getLogger(__name__)
@@ -64,13 +64,13 @@ Response format (strict JSON object containing pages, one entry per page, 0-inde
   ...
 ]"""
 
-def segregator_agent(state: ClaimState) -> ClaimState:
+def segregator_agent(state: ClaimState) -> dict:
     """LangGraph node: classify every PDF page by document type."""
     logger.info("[Segregator] Stage started")
 
     pdf_bytes = state.pdf_bytes
-    total_pages = get_page_count(pdf_bytes)
-    state.total_pages = total_pages
+    # The processor has already counted (and checked) the pages; a standalone run has not.
+    total_pages = state.total_pages or get_page_count(pdf_bytes)
     logger.info("[Segregator] PDF page count: %d", total_pages)
 
     page_texts = extract_page_texts(pdf_bytes)
@@ -110,33 +110,16 @@ def segregator_agent(state: ClaimState) -> ClaimState:
         unresolved_pages = []
 
     unresolved_chunks = _chunk_pages(unresolved_pages, SEGREGATOR_CHUNK_SIZE)
-    pages_needing_vision = sorted({
-        page
-        for chunk in unresolved_chunks
-        if not _should_use_text_only(chunk, page_texts)
-        for page in chunk
-    })
-    page_images = (
-        render_selected_pages_to_base64(pdf_bytes, pages_needing_vision, dpi=120)
-        if pages_needing_vision
-        else {}
-    )
-    state.page_images = page_images
-    logger.info(
-        "[Segregator] Rendered %d/%d page images for ambiguous vision classification",
-        len(page_images),
-        total_pages,
-    )
 
     for chunk in unresolved_chunks:
         try:
-            result.extend(_classify_chunk(chunk, page_texts, page_images))
+            result.extend(_classify_chunk(chunk, page_texts, pdf_bytes))
         except Exception as exc:
             if isinstance(exc, ProviderTransientError): raise
             logger.error("[Segregator] Chunk classification failed for pages %s", chunk)
             # If a chunk fails, retry page-by-page so one bad response does not ruin the whole PDF.
             errors.append("Page classification unavailable.")
-            result.extend(_classify_pages_individually(chunk, page_texts, page_images, errors))
+            result.extend(_classify_pages_individually(chunk, page_texts, pdf_bytes, errors))
 
     result = sorted(result, key=lambda item: item["page_number"])
 
@@ -175,7 +158,6 @@ def segregator_agent(state: ClaimState) -> ClaimState:
     return {
         "total_pages": total_pages,
         "page_texts": page_texts,
-        "page_images": page_images,
         "segregator_output": state.segregator_output,
         "errors": errors,
         "review_reasons": review_reasons,
@@ -186,7 +168,7 @@ def segregator_agent(state: ClaimState) -> ClaimState:
 def _classify_chunk(
     chunk: list[int],
     page_texts: dict[int, str],
-    page_images: dict[int, str],
+    pdf_bytes: bytes,
 ) -> list[dict]:
     logger.info("[Segregator] Classifying chunk pages %s", chunk)
     prompt = (
@@ -196,16 +178,13 @@ def _classify_chunk(
         f"Return the JSON object with a \"pages\" array of exactly {len(chunk)} entries."
     )
 
+    # Images live only as long as this chunk's request, so memory does not grow with the length of a scan.
+    images = [] if _should_use_text_only(chunk, page_texts) else list(render_selected_pages_to_base64(pdf_bytes, chunk).values())
+
     last_error: Exception | None = None
     for attempt in range(1, SEGREGATOR_MAX_RETRIES + 1):
         try:
-            if _should_use_text_only(chunk, page_texts):
-                chunk_result = call_llm_json_text_only(SEGREGATOR_SYSTEM, prompt, max_tokens=1536)
-                return _normalize_chunk_result(chunk, chunk_result)
-
-            images = [page_images[p] for p in chunk if p in page_images]
-            messages = build_vision_message(prompt, images)
-            chunk_result = call_llm_json(SEGREGATOR_SYSTEM, messages, max_tokens=1536)
+            chunk_result = call_llm_json(SEGREGATOR_SYSTEM, build_vision_message(prompt, images), max_tokens=1536)
             return _normalize_chunk_result(chunk, chunk_result)
         except Exception as exc:
             # Only malformed output is worth asking again; outages, missing keys and spent budgets are not.
@@ -226,13 +205,13 @@ def _classify_chunk(
 def _classify_pages_individually(
     pages: list[int],
     page_texts: dict[int, str],
-    page_images: dict[int, str],
+    pdf_bytes: bytes,
     errors: list[str],
 ) -> list[dict]:
     results: list[dict] = []
     for page in pages:
         try:
-            page_result = _classify_chunk([page], page_texts, page_images)
+            page_result = _classify_chunk([page], page_texts, pdf_bytes)
             if page_result:
                 results.extend(page_result)
                 continue

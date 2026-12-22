@@ -32,7 +32,7 @@ npm --prefix frontend ci
 NEXT_PUBLIC_DEMO_ENABLED=true npm --prefix frontend run dev
 ```
 
-Open <http://localhost:3000/workspace> and sign in with `demo` / `demo` to browse fictional claims. The demo is read-only and cannot see any company's data. To upload your own PDFs, choose **Create a workspace** instead.
+Open <http://localhost:3000/workspace> and choose **Create a workspace** to upload your own PDFs. To look around first, open <http://localhost:3000/demo>: it shows the dashboard with fictional claims, needs no account or backend, and forgets your changes on reload. Signing in with `demo` / `demo` shows the same claims and cannot see any company's data.
 
 API docs are at <http://localhost:8000/docs>. To read pages with an AI model, set `OPENAI_API_KEY` in `.env`.
 

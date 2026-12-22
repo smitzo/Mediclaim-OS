@@ -104,26 +104,30 @@ def extract_discharge_data_from_text(text: str) -> DischargeSummaryData:
 
 
 def extract_bill_data_from_text(text: str) -> ItemizedBillData:
+    """Read a complete bill; a total that is not printed is derived from the charges."""
+    return read_printed_bill(text).with_total()
+
+
+def read_printed_bill(text: str) -> ItemizedBillData:
+    """Read only what is printed. One page of a longer bill cannot say what the bill's total is."""
     compact = _compact(text)
-    line_items = _extract_bill_line_items(text)
-    total_amount = _search_number(compact, [r"(?:total amount|grand total|amount paid|total)"+AMOUNT])
-    subtotal = _search_number(compact, [r"subtotal"+AMOUNT])
-    tax = _search_number(compact, [r"tax"+AMOUNT])
     return ItemizedBillData(
         currency=_search(compact, [r"\b(INR|USD|EUR|GBP|JPY|AED)\b", r"(?<!\w)(Rs\.?|₹)\s*\d"]),
         bill_number=_search(compact, [r"(?:bill number|invoice number|receipt number|bill no)[:\s]+([A-Za-z0-9\-\/]{3,})"]),
         bill_date=_search(compact, [r"(?:bill date|invoice date|receipt date|date)[:\s]+([A-Za-z0-9,/\- ]{4,})"]),
         hospital_name=_search(compact, [r"(?:hospital name|hospital|medical center|clinic)[:\s]+([A-Za-z0-9 &.\-]{3,})"]),
         patient_name=_search(compact, [r"(?:patient name|name of patient)[:\s]+([A-Z][A-Za-z ,.'-]{2,})"]),
-        line_items=line_items,
-        subtotal=subtotal,
-        tax=tax,
+        line_items=_extract_bill_line_items(text),
+        subtotal=_search_number(compact, [r"\bsub[ -]?total"+AMOUNT]),
+        tax=_search_number(compact, [r"tax"+AMOUNT]),
         discount=_search_number(compact, [r"discount"+AMOUNT]),
         insurance_payment=_search_number(compact, [r"(?:insurance payment|insurance paid|covered amount)"+AMOUNT]),
-        total_amount=total_amount if total_amount is not None else _sum_line_items(line_items),
+        total_amount=_search_number(compact, [
+            r"\b(?:total amount|grand total)"+AMOUNT,
+            r"(?<!sub )(?<!sub-)\b(?:total|amount paid)"+AMOUNT,  # never the end of "subtotal"
+        ]),
         patient_responsibility=_search_number(compact, [r"(?:patient responsibility|amount due|patient payable)"+AMOUNT]),
         payment_method=_search(compact, [r"(?:payment method|paid by|mode of payment)[:\s]+([A-Za-z ]{3,})"]),
-        extra_fields={"derived_fields": ["total_amount"]} if total_amount is None and line_items else {},
     )
 
 
@@ -190,12 +194,6 @@ def _extract_list_items(text: str, labels: list[str]) -> list[str]:
             if cleaned:
                 results.append(cleaned)
     return results[:10]
-
-
-def _sum_line_items(line_items: list[BillLineItem]) -> Decimal | None:
-    if not line_items:
-        return None
-    return money(sum((item.amount for item in line_items), Decimal("0")))
 
 
 def _search(text: str, patterns: list[str]) -> str | None:

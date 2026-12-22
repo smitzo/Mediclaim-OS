@@ -20,9 +20,9 @@ Sessions are stored hashed, expire, and can be revoked. Passwords use PBKDF2-SHA
 | `uploader` | Read, upload, retry |
 | `reviewer` | Read, save reviews |
 | `administrator` | All of the above, delete claims, add members |
-| Demo | Nothing stored: every write returns `403` and its claim lists are empty |
+| Demo | Nothing stored here: every write returns `403` and its claim lists are empty |
 
-Registering a company creates its first administrator. Roles are read from the database on every request, and no role can see another company. The fictional claims shown to the demo are part of the frontend.
+Registering a company creates its first administrator. Roles are read from the database on every request, and no role can see another company. The fictional claims shown to the demo, and any review of them, stay in the browser.
 
 ## Endpoints
 
@@ -36,6 +36,7 @@ Registering a company creates its first administrator. Roles are read from the d
 | `POST /process` | uploader | Process one PDF and wait for the result |
 | `GET /claims` | any | List claims, newest first; `X-Total-Count` holds the number that match |
 | `GET /claims/summary` | any | Number of claims in each state |
+| `GET /claims/overview` | any | Dashboard data: claims received per day for 14 days, review reasons and the five oldest claims waiting; `timezone` sets the day boundary |
 | `GET /claims/{job_id}` | any | One claim |
 | `GET /claims/{job_id}/document` | any | The PDF |
 | `GET /claims/{job_id}/result` | any | Extracted values, evidence and findings |
@@ -62,4 +63,4 @@ Uploads accept an `Idempotency-Key` header. Repeating a request with the same ke
 
 A review is `approved`, `rejected`, `corrected` or `needs_review`. The first three clear the claim's review flag and set `review_decision` on the job; `needs_review` reopens it.
 
-Send `expected_version` and `result_version` with each review. If someone else saved first, the response is `409` and nothing is overwritten. Corrections are stored beside the original result. Approval needs every blocking finding resolved, and the others acknowledged with a note.
+Send `expected_version` and `result_version` with each review. If someone else saved first, the response is `409` and nothing is overwritten. Corrections are stored beside the original result; send only the fields that changed, and a list whole. When `itemized_bill.line_items` changes, `charge_sources` can give, for each corrected charge, the zero-based position of the extracted charge it came from, or `null` for one a person added. It keeps each charge linked to its own place in the PDF. Approval needs every blocking finding resolved, and the others acknowledged with a note.
