@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: '3.12', cache: pip}
+        with: {python-version: '3.12', cache: pip, cache-dependency-path: requirements/dev.lock}
       - run: pip install --require-hashes -r requirements/dev.lock
       - run: python -m compileall -q app scripts
       - run: pytest -q
@@ -69,6 +69,6 @@ jobs:
       # orjson has no fixed release for these four advisories. It is installed by LangGraph and
       # LangSmith; claim processing does not call it. Remove the exceptions when a fix ships.
       - run: >-
-          pip-audit -r requirements/base.lock --disable-pip
+          pip-audit -r requirements/base.lock --disable-pip --timeout 60
           --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
